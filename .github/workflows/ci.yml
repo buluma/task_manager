@@ -22,4 +22,7 @@ jobs:
       - run: bun run format:check
       - run: bun run test
         timeout-minutes: 3
+      # The server and CLI still run on Node in production.
+      - run: bun run test:node
+        timeout-minutes: 3
       - run: bun run build
