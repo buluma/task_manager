@@ -1,13 +1,22 @@
-/* Loads the browser app's real action code under Node, for tests that drive it (parity.test.js, app-actions.test.js).
+/* Loads the browser app's real action code under Bun or Node, for tests that drive it (parity.test.js, app-actions.test.js).
    actions.js pulls in the whole UI: it gets the Vite-only icon module as an empty one, and the few browser globals
-   it touches as inert stubs, so render calls run and draw nothing. Needs Node 22.15+ (module.registerHooks). */
+   it touches as inert stubs, so render calls run and draw nothing. Needs Bun (a runtime plugin) or Node 22.15+ (module.registerHooks). */
 import * as nodeModule from 'node:module';
 
-// The app, server and CLI run on Node 18, but this harness needs registerHooks: say so rather than fail obscurely.
-if (typeof nodeModule.registerHooks !== 'function') throw new Error(`the app tests need Node 22.15 or newer (this is ${process.version}); see .nvmrc`);
-nodeModule.registerHooks({
-  resolve: (spec, ctx, next) => (spec === 'virtual:icons' ? { url: 'data:text/javascript,export const ICONS = {}', shortCircuit: true } : next(spec, ctx)),
-});
+if (globalThis.Bun) {
+  globalThis.Bun.plugin({
+    name: 'virtual:icons',
+    setup(build) {
+      build.module('virtual:icons', () => ({ exports: { ICONS: {} }, loader: 'object' }));
+    },
+  });
+} else {
+  // The app, server and CLI run on Node 18, but this harness needs registerHooks: say so rather than fail obscurely.
+  if (typeof nodeModule.registerHooks !== 'function') throw new Error(`the app tests need Node 22.15 or newer (this is ${process.version}); see .nvmrc`);
+  nodeModule.registerHooks({
+    resolve: (spec, ctx, next) => (spec === 'virtual:icons' ? { url: 'data:text/javascript,export const ICONS = {}', shortCircuit: true } : next(spec, ctx)),
+  });
+}
 const inert = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => '' : inert), apply: () => inert });
 /* Form inputs a handler reads with $('#id'): a test puts { value } here, keyed by selector, before calling it. */
 export const fields = {};

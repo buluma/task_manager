@@ -1,0 +1,3 @@
+# The server and CLI load .env themselves (server/env.js), and GR8R_ENV_FILE= must mean "load nothing";
+# Bun's own .env loading would hand the live token and URL to tests and rehearsal servers.
+env = false

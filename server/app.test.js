@@ -20,6 +20,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // Several tests leave response bodies unread; Bun's close() waits on those sockets where Node's does not.
+  server.closeAllConnections();
   await new Promise(r => server.close(r));
   fs.rmSync(dir, { recursive: true, force: true });
 });

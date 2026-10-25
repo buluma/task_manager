@@ -9,10 +9,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/index.js",
-    "test": "node --test",
+    "test": "bun test --isolate",
+    "test:node": "node --test",
     "lint": "eslint .",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format": "bun fmt",
+    "format:check": "bun fmt --check"
   },
   "bin": {
     "gr8r": "bin/gr8r.js"
@@ -25,7 +26,6 @@
     "eslint": "^9.39.5",
     "globals": "^15.15.0",
     "lucide": "^0.460.0",
-    "prettier": "^3.9.9",
     "vite": "^6.4.4"
   }
 }
