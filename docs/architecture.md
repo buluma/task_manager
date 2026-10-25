@@ -6,7 +6,7 @@
 index.html              HTML entry; loads src/main.js
 public/favicon.svg      brand mark
 vite.config.js          Vite config, including the Lucide icon-subset plugin
-eslint.config.js        lint rules (ESLint flat config); formatting by Prettier (.prettierrc.json)
+eslint.config.js        lint rules (ESLint flat config); formatting by bun fmt (.prettierrc.json)
 .github/workflows/      CI: lint, format check, build
 docs/preview.png        README screenshot
 server/                 personal sync server and task API (no dependencies), with tests

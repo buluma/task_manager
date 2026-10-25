@@ -16,7 +16,7 @@ bun run preview    # serve the production build locally
 bun run test       # server, CLI and core unit tests (bun test)
 bun run test:node  # the same tests under node --test
 bun run lint       # ESLint
-bun run format     # Prettier
+bun run format     # bun fmt
 ```
 
 ## Docs
