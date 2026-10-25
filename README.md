@@ -6,16 +6,17 @@ A calm, structured project management workspace: home dashboard, inbox, my tasks
 
 ## Getting started
 
-Requires Node.js 18 or newer (`.nvmrc` pins 22).
+Requires [Bun](https://bun.sh) (`.bun-version` pins the version CI uses) for installs, scripts and tests, and Node.js 18 or newer (`.nvmrc` pins 22) for the server and CLI.
 
 ```bash
-npm install
-npm run dev       # http://localhost:5173 with hot reload
-npm run build     # production build in dist/
-npm run preview   # serve the production build locally
-npm test          # server, CLI and core unit tests (node --test)
-npm run lint      # ESLint
-npm run format    # Prettier
+bun install
+bun run dev        # http://localhost:5173 with hot reload
+bun run build      # production build in dist/
+bun run preview    # serve the production build locally
+bun run test       # server, CLI and core unit tests (bun test)
+bun run test:node  # the same tests under node --test
+bun run lint       # ESLint
+bun run format     # Prettier
 ```
 
 ## Docs

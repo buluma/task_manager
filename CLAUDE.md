@@ -7,16 +7,18 @@ Gr8r Studio: a plain-JavaScript (ES modules, no framework) project manager bundl
 ## Commands
 
 ```bash
-npm run dev                          # Vite on :5173 (proxies /api to 127.0.0.1:8787)
-npm run build                        # production build into dist/
-npm test                             # node --test: server, CLI and src/core unit tests
-node --test server/tasks.test.js     # one file
-node --test --test-name-pattern="cancelled" server/tasks.test.js   # one test by name
-npm run lint && npm run format:check # both run in CI, along with test and build
-npx prettier --write <files>         # printWidth 160; run it on what you touched
+bun install                          # bun.lock is the lockfile; there is no package-lock.json
+bun run dev                          # Vite on :5173 (proxies /api to 127.0.0.1:8787)
+bun run build                        # production build into dist/
+bun run test                         # bun test --isolate: server, CLI and src/core unit tests
+bun run test:node                    # the same files under node --test
+bun test server/tasks.test.js        # one file
+bun test -t "cancelled" server/tasks.test.js   # one test by name
+bun run lint && bun run format:check # both run in CI, along with both test runs and build
+bunx prettier --write <files>        # printWidth 160; run it on what you touched
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, `format:check`, test and build. Node 18 is the floor for the app, server and CLI (`.nvmrc` pins 22), so avoid newer APIs such as `process.loadEnvFile` there. The tests need Node 22.15+: `server/app-harness.js` loads the app's code under Node with `module.registerHooks`. Check `npm run lint` by its exit code, not by the last line of output.
+CI (`.github/workflows/ci.yml`) runs lint, `format:check`, `test`, `test:node` and build. Bun is the package manager, script runner and test runner (`.bun-version` pins CI's), but the server and CLI still run on Node in production: Node 18 is the floor for the app, server and CLI (`.nvmrc` pins 22), so avoid newer APIs such as `process.loadEnvFile` there, and keep the tests passing under both runtimes. `server/app-harness.js` loads the app's code with a Bun plugin under Bun and `module.registerHooks` (Node 22.15+) under Node. `bun test` runs every file in one process unless `--isolate` is passed, so keep that flag: test files set globals Node never shared between files. `bunfig.toml` turns off Bun's own `.env` loading, so `server/env.js` stays the only reader and `GR8R_ENV_FILE=` still means none; without it every `bun` command in the repo, tests and rehearsal servers included, picks up the live token and URL. Check `bun run lint` by its exit code, not by the last line of output.
 
 ## Architecture
 
@@ -38,7 +40,7 @@ A status is spread over several places, and missing one fails quietly: `STATUSES
 
 This checkout is also the running production server (launchd job `com.buluma.gr8r-server`, started by `~/.gr8r/run-server.sh`, listening on the Tailscale address and 127.0.0.1, data in `~/.gr8r/state.json`). Browsers use `https://shadownet-m1.tailb95e.ts.net:8443`, which `tailscale serve` proxies to 127.0.0.1:8787 (`tailscale serve status`); `http://100.100.245.3:8787` still works for the CLI.
 
-- The server serves `dist/` from disk, so `npm run build` on any branch changes the live app immediately. To look at a branch without that, build elsewhere: `npx vite build --outDir <dir>` and `npx vite preview --outDir <dir>`.
+- The server serves `dist/` from disk, so `bun run build` on any branch changes the live app immediately. To look at a branch without that, build elsewhere: `bunx vite build --outDir <dir>` and `bunx vite preview --outDir <dir>`.
 - Server code only changes on restart: `launchctl kickstart -k gui/$(id -u)/com.buluma.gr8r-server`. Build first, then restart, from `main`.
 - Never edit `state.json` by hand. Use the API or CLI (tasks, projects, priorities, members, teams, milestones); for anything they don't cover, the app's own `PUT /api/state` (read the state, change it, send it back with `baseRev`) is the supported route.
 - Before a live write: `launchctl kickstart gui/$(id -u)/com.buluma.gr8r-backup` and check that `tail -2 ~/.gr8r/backup.log` shows a `backed up to` line from just now (the last line is usually `pushed off-site`; failures go to `~/.gr8r/backup.err.log`), then rehearse on a copy with `GR8R_PORT=8799 GR8R_DATA=<copy> GR8R_TOKEN=<test> GR8R_ENV_FILE= node server/index.js`.
