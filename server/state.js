@@ -1,5 +1,6 @@
 /** Upgrade and validate a workspace before it crosses the storage boundary. */
 import { DEFAULT_PRIOS, PSTAT, ST } from '../src/core/constants.js';
+import { repoName } from '../src/core/projects.js';
 
 export const STATE_VERSION = 1;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -133,6 +134,12 @@ export function normalizeState(input) {
       date(m.date, 'milestone.date');
     }
     fields(p, 'project', ['desc', 'icon', 'color', 'team', 'lead', 'repo', 'workspace']);
+    if (p.repo !== undefined && p.repo !== null) {
+      need(typeof p.repo === 'string', 'project.repo', 'expected a GitHub repository');
+      const repo = repoName(p.repo);
+      need(repo !== undefined, 'project.repo', 'expected OWNER/NAME or a github.com repository URL');
+      p.repo = repo;
+    }
     date(p.start, 'project.start');
     date(p.due, 'project.due');
     if (p.seq !== undefined) need(Number.isSafeInteger(p.seq) && p.seq >= 0, 'project.seq', 'expected a nonnegative integer');
