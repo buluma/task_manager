@@ -564,7 +564,12 @@ export function createApp({
       // Invalid Host values are refused below.
     }
     if (!hostname || !trustedHosts.has(hostname)) return json(res, 403, { error: 'untrusted host' });
-    const url = new URL(req.url, 'http://x');
+    let url;
+    try {
+      url = new URL(req.url, 'http://x');
+    } catch {
+      return json(res, 400, { error: 'invalid request target' });
+    }
     const route = url.pathname === '/api/state' ? handleState : url.pathname.startsWith('/api/') ? handleApi : handleStatic;
     Promise.resolve(route(req, res, url)).catch(e => {
       if (e instanceof ApiError) return json(res, e.status, { error: e.message });
