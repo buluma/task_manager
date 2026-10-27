@@ -5,8 +5,11 @@
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = s => s.replace(/[&<>"']/g, c => ESC[c]);
+// The global matcher can retry from each '['; cap each capture to bound work on malformed lines.
+const MAX_LINK_PART_LENGTH = 2048;
 
 const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
+const MARKDOWN_LINK = new RegExp(`\\[([^\\]]{1,${MAX_LINK_PART_LENGTH}})\\]\\(([^)\\s]{1,${MAX_LINK_PART_LENGTH}})\\)`, 'g');
 const anchor = (href, inner) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
 
 /* Inline markup of one line. Code spans and links are set aside as placeholders first, so what is inside them is
@@ -17,7 +20,7 @@ function inline(line) {
   let s = line.replace(/\uE000/g, '');
   s = s.replace(/`([^`\n]+)`/g, (m, code) => hold(`<code>${esc(code)}</code>`));
   s = esc(s);
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) => (SAFE_URL.test(url) ? hold(anchor(url, emphasis(text))) : m));
+  s = s.replace(MARKDOWN_LINK, (m, text, url) => (SAFE_URL.test(url) ? hold(anchor(url, emphasis(text))) : m));
   s = s.replace(/https?:\/\/(?:(?!&quot;|&#39;)[^\s<>])+/g, m => {
     const url = m.replace(/[.,;:!?)\]]+$/, '');
     return hold(anchor(url, url)) + m.slice(url.length);
