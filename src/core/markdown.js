@@ -49,6 +49,12 @@ const TABLE = /^\s*\|/;
 
 export function markdownToHtml(text) {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const nextNonblank = new Array(lines.length);
+  let next = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].trim()) next = lines[i];
+    nextNonblank[i] = next;
+  }
   const out = [];
   let para = [];
   let list = null; // { tag: 'ul' | 'ol', items: [html lines per item] }
@@ -77,8 +83,8 @@ export function markdownToHtml(text) {
     } else if (!line.trim()) {
       flushPara();
       // A blank line inside a list does not end it when the next item continues the same list.
-      const next = lines.slice(i + 1).find(l => l.trim());
-      const same = list && next && (list.tag === 'ul' ? BULLET.test(next) : NUMBERED.test(next));
+      const following = nextNonblank[i + 1];
+      const same = list && following && (list.tag === 'ul' ? BULLET.test(following) : NUMBERED.test(following));
       if (!same) flushList();
     } else if ((m = HEADING.exec(line))) {
       flush();
