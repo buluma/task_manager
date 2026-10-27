@@ -10,10 +10,27 @@ import { findProject } from './projects.js';
 import { ApiError, bad, rand } from './tasks.js';
 
 const ROLES = ['Admin', 'Member', 'Guest'];
-const EMAIL = /^\S+@\S+\.\S+$/;
 const ICON = /^[a-z0-9-]{1,40}$/;
 const MAX_NAME = 80;
+const MAX_EMAIL_LENGTH = 254;
 const newId = prefix => prefix + rand();
+
+function validEmail(email) {
+  if (!email || email.length > MAX_EMAIL_LENGTH) return false;
+  let at = -1;
+  let dot = -1;
+  for (let i = 0; i < email.length; i++) {
+    const char = email[i];
+    if (char.trim() === '') return false;
+    if (char === '@') {
+      if (at !== -1) return false;
+      at = i;
+    } else if (char === '.' && at !== -1 && dot === -1) {
+      dot = i;
+    }
+  }
+  return at > 0 && dot > at + 1 && dot < email.length - 1;
+}
 
 const body = (input, allowed) => {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('body must be a JSON object');
@@ -53,15 +70,15 @@ export function createMembers(data, input) {
   const f = body(input, ['email', 'emails', 'role', 'team']);
   const emails = f.emails ?? (f.email === undefined ? undefined : [f.email]);
   if (!Array.isArray(emails) || !emails.length) throw bad('send email (one address) or emails (a list)');
-  for (const e of emails) if (typeof e !== 'string' || !EMAIL.test(e.trim())) throw bad(`${e} is not a valid email address`);
+  const normalizedEmails = emails.map(e => {
+    if (typeof e !== 'string' || e.length > MAX_EMAIL_LENGTH || !validEmail(e.trim())) {
+      throw bad('each email must be a valid address of at most 254 characters');
+    }
+    return e.trim();
+  });
   const r = f.role === undefined ? 'Member' : role(f.role);
   const team = f.team === undefined ? '' : teamRef(data, f.team);
-  return addMembers(
-    data,
-    emails.map(e => e.trim()),
-    { role: r, team },
-    newId,
-  );
+  return addMembers(data, normalizedEmails, { role: r, team }, newId);
 }
 
 export function patchMember(data, ref, input) {
