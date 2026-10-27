@@ -34,9 +34,58 @@ function prButton(pr) {
   const { icon, color, name } = prLookOf(pr);
   return `<a class="ibtn ibtn-sm" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer" data-tip="Open PR #${pr.number} · ${esc(pr.repo)}${name ? ` · ${name}` : ''}" aria-label="Open pull request #${pr.number}${name ? `, ${name.toLowerCase()}` : ''}"${color ? ` style="color:${color}"` : ''}>${ic(icon, 15)}</a>`;
 }
+
+const RICH_TEXT_TAGS = new Set(['a', 'b', 'br', 'div', 'em', 'h4', 'i', 'li', 'ol', 'p', 's', 'strike', 'strong', 'u', 'ul']);
+const DROP_RICH_TEXT_TAGS = new Set(['embed', 'iframe', 'math', 'noscript', 'object', 'script', 'style', 'svg', 'template']);
+
+/* Task descriptions come from shared workspace state, but the editor only needs a small set of rich-text tags. */
+function safeDescription(html) {
+  const template = document.createElement('template');
+  template.innerHTML = typeof html === 'string' ? html : '';
+
+  const cleanChildren = node => {
+    const fragment = document.createDocumentFragment();
+    for (const child of node.childNodes) {
+      const clean = cleanNode(child);
+      if (clean) fragment.append(clean);
+    }
+    return fragment;
+  };
+  const cleanNode = node => {
+    if (node.nodeType === 3) return document.createTextNode(node.nodeValue);
+    if (node.nodeType !== 1) return null;
+
+    const tag = node.localName.toLowerCase();
+    if (DROP_RICH_TEXT_TAGS.has(tag)) return null;
+    if (!RICH_TEXT_TAGS.has(tag)) return cleanChildren(node);
+
+    const clean = document.createElement(tag);
+    if (tag === 'a') {
+      let url;
+      try {
+        url = new URL(node.getAttribute('href') || '', document.baseURI);
+      } catch {
+        return cleanChildren(node);
+      }
+      if (!['http:', 'https:', 'mailto:'].includes(url.protocol)) return cleanChildren(node);
+      clean.setAttribute('href', url.href);
+      clean.setAttribute('target', '_blank');
+      clean.setAttribute('rel', 'noopener noreferrer');
+    }
+    clean.append(cleanChildren(node));
+    return clean;
+  };
+
+  const clean = cleanChildren(template.content);
+  const container = document.createElement('div');
+  container.append(clean);
+  return container.innerHTML;
+}
+
 export function drawerHtml(t) {
   const p = proj(t.project);
   const u = S.ui;
+  const desc = safeDescription(t.desc);
   const cs = commentsOf(t.id);
   const pr = prLinkOf(cs);
   const sd = t.subtasks.filter(s => s.done).length;
@@ -96,7 +145,7 @@ export function drawerHtml(t) {
             .map(([c, i, n]) => `<button class="ibtn ibtn-xs" data-cmd="${c}" data-tip="${n}" aria-label="${n}">${ic(i, 13)}</button>`)
             .join('')}
         </div></div>
-        <div class="rte"><div class="rte-body" id="d-desc" contenteditable="true" data-rte="${t.id}" data-ph="Add a description…" role="textbox" aria-multiline="true" aria-labelledby="d-desc-l">${t.desc}</div></div>
+        <div class="rte"><div class="rte-body" id="d-desc" contenteditable="true" data-rte="${t.id}" data-ph="Add a description…" role="textbox" aria-multiline="true" aria-labelledby="d-desc-l">${desc}</div></div>
       </div>
 
       <div class="dsec"><div class="dsec-h"><h3>Subtasks</h3><span class="cnt num">${sd}/${t.subtasks.length}</span>${t.subtasks.length ? `<span style="width:90px;display:flex">${progBar(Math.round((sd / t.subtasks.length) * 100), sd === t.subtasks.length ? 'green' : '')}</span>` : ''}</div>
