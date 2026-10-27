@@ -1,4 +1,4 @@
-/* The storage boundary: upgrade unversioned workspaces, then validate before accepting them. */
+/** Upgrade and validate a workspace before it crosses the storage boundary. */
 import { DEFAULT_PRIOS, PSTAT, ST } from '../src/core/constants.js';
 
 export const STATE_VERSION = 1;
@@ -115,6 +115,8 @@ export function normalizeState(input) {
   for (const p of d.projects) {
     nonempty(p.name, 'project.name');
     nonempty(p.key, 'project.key');
+    need(/^[A-Za-z][A-Za-z0-9]{1,5}$/.test(p.key), 'project.key', 'must be 2-6 letters or digits, starting with a letter');
+    p.key = p.key.toUpperCase();
     need(!projectKeys.has(p.key.toUpperCase()), 'project.key', 'duplicate project key');
     projectKeys.add(p.key.toUpperCase());
     need(Object.hasOwn(PSTAT, p.status), 'project.status', 'unknown status');
@@ -148,12 +150,15 @@ export function normalizeState(input) {
     nonempty(m.name, 'member.name');
     fields(m, 'member', ['email', 'role', 'team', 'title', 'c', 'tz']);
   }
+  const projectById = new Map(d.projects.map(p => [p.id, p]));
   for (const t of d.tasks) {
     nonempty(t.title, 'task.title');
     nonempty(t.key, 'task.key');
+    need(projects.has(t.project), 'task.project', 'unknown project');
+    const prefix = `${projectById.get(t.project).key}-`;
+    if (t.key.slice(0, prefix.length).toUpperCase() === prefix) t.key = prefix + t.key.slice(prefix.length);
     need(!taskKeys.has(t.key.toUpperCase()), 'task.key', 'duplicate task key');
     taskKeys.add(t.key.toUpperCase());
-    need(projects.has(t.project), 'task.project', 'unknown project');
     need(t.assignee == null || members.has(t.assignee), 'task.assignee', 'unknown member');
     need(Object.hasOwn(ST, t.status), 'task.status', 'unknown status');
     need(priorities.has(t.priority), 'task.priority', 'unknown priority');

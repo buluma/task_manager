@@ -28,11 +28,11 @@ export function reviewPrs(data) {
     .map(({ t, pr }) => ({ id: t.id, key: t.key, ref: prRef(pr) }));
 }
 
-/* The task keys of project `key` a PR names: in its title or branch, or in its body after a word like "implements",
-   so a body that only mentions other tasks in passing does not link them. Upper case, each once. */
 const BODY_WORDS = 'implements|implement|fixes|fix|fixed|closes|close|closed|resolves|resolve|resolved|part of|step of';
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Find the project's task keys named by a PR, returning uppercase keys once each. */
 export function prKeysIn(pr, key) {
-  const k = `(?<![A-Za-z0-9])${key}-(\\d+)(?![A-Za-z0-9])`;
+  const k = `(?<![A-Za-z0-9])${reEsc(key)}-(\\d+)(?![A-Za-z0-9])`;
   const named = [
     ...[pr.title, pr.branch].flatMap(s => [...(s || '').matchAll(new RegExp(k, 'gi'))]),
     ...(pr.body || '').matchAll(new RegExp(`\\b(?:${BODY_WORDS})\\s+${k}`, 'gi')),
