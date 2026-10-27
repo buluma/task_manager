@@ -137,6 +137,19 @@ function fields(v, keys) {
 }
 
 /* Descriptions are small HTML: keep paragraph and line breaks, drop the tags, decode the entities the server writes. */
+const safeTerminalText = value => {
+  const text = value instanceof Error ? value.stack || value.message : String(value);
+  let safe = '';
+  for (const char of text) {
+    const code = char.charCodeAt(0);
+    if (char === '\n') safe += char;
+    else if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) safe += `\\u${code.toString(16).padStart(4, '0')}`;
+    else safe += char;
+  }
+  return safe;
+};
+const print = (stream, value) => stream.call(console, safeTerminalText(value));
+
 const stripTags = html => {
   let out = '';
   let tagStart = -1;
@@ -194,9 +207,9 @@ async function main(argv) {
     values: v,
     positionals: [cmd, ...rest],
   } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
-  if (!cmd || cmd === 'help' || v.help) return console.log(HELP);
+  if (!cmd || cmd === 'help' || v.help) return print(console.log, HELP);
   AGENT = v.as ?? process.env.GR8R_AGENT;
-  const out = (data, text) => console.log(v.json ? JSON.stringify(data, null, 2) : text);
+  const out = (data, text) => print(console.log, v.json ? JSON.stringify(data, null, 2) : text);
   const key = () => {
     if (rest.length !== 1) throw new CliError(`${cmd} needs exactly one task key`);
     return encodeURIComponent(rest[0]);
@@ -548,6 +561,6 @@ async function main(argv) {
 }
 
 main(process.argv.slice(2)).catch(e => {
-  console.error(e instanceof CliError || e.code?.startsWith('ERR_PARSE_ARGS') ? `error: ${e.message}` : e);
+  print(console.error, e instanceof CliError || e.code?.startsWith('ERR_PARSE_ARGS') ? `error: ${e.message}` : e);
   process.exit(1);
 });
