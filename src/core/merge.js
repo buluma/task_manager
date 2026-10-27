@@ -72,19 +72,34 @@ function mergeList(base, mine, theirs, path, conflicts) {
    mine get the next free number. A seq both sides bumped is settled here, so it is not a conflict. */
 function rekey(data, mine, theirs, conflicts) {
   if (!Array.isArray(data?.tasks) || !Array.isArray(data.projects)) return conflicts;
+  const indexProjects = projects => {
+    const byId = new Map();
+    for (const project of projects || []) {
+      if (!byId.has(project.id)) byId.set(project.id, project);
+    }
+    return byId;
+  };
+  const mineProjects = indexProjects(mine?.projects);
+  const theirProjects = indexProjects(theirs?.projects);
+  const dataProjects = indexProjects(data.projects);
   for (const p of data.projects) {
-    const seqs = [mine?.projects, theirs?.projects].map(ps => ps?.find?.(x => x.id === p.id)?.seq).filter(Number.isFinite);
+    const seqs = [mineProjects.get(p.id)?.seq, theirProjects.get(p.id)?.seq].filter(Number.isFinite);
     if (seqs.length) p.seq = Math.max(p.seq ?? 0, ...seqs);
   }
   const theirIds = new Set((theirs?.tasks || []).map(t => t.id));
   const taken = new Set(data.tasks.filter(t => theirIds.has(t.id)).map(t => t.key));
+  const maxTaskNumberByProject = new Map();
+  for (const task of data.tasks) {
+    const taskNumber = Number(String(task.key).split('-').pop()) || 0;
+    maxTaskNumberByProject.set(task.project, Math.max(maxTaskNumberByProject.get(task.project) ?? 0, taskNumber));
+  }
   for (const t of data.tasks) {
     if (theirIds.has(t.id)) continue;
-    const p = data.projects.find(x => x.id === t.project);
+    const p = dataProjects.get(t.project);
     if (taken.has(t.key) && p) {
-      const used = data.tasks.filter(x => x.project === p.id).map(x => Number(String(x.key).split('-').pop()) || 0);
-      p.seq = Math.max(p.seq ?? 200, ...used) + 1;
+      p.seq = Math.max(p.seq ?? 200, maxTaskNumberByProject.get(p.id) ?? 0) + 1;
       t.key = `${p.key}-${p.seq}`;
+      maxTaskNumberByProject.set(p.id, Math.max(maxTaskNumberByProject.get(p.id) ?? 0, p.seq));
     }
     taken.add(t.key);
   }
