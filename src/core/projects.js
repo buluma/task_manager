@@ -7,7 +7,7 @@ import { logProjectActivity as log } from './activity.js';
 import { archiveProject, restoreProject } from './archive.js';
 import { PSTAT } from './constants.js';
 
-/* Initials of the words, padded from the letters when short, made unique with trailing X. */
+/** Generate a unique 2–6 character project key from a name's initials. */
 export function makeKey(data, name) {
   let k = name
     .split(/\s+/)
@@ -22,7 +22,11 @@ export function makeKey(data, name) {
         .replace(/[^A-Za-z]/g, '')
         .slice(0, 3)
         .toUpperCase() || 'PRJ';
-  while (data.projects.some(p => p.key === k)) k += 'X';
+  k = k.padEnd(2, 'X').slice(0, 6);
+  while (data.projects.some(p => p.key.toUpperCase() === k)) {
+    if (k.length === 6) throw new Error('could not generate a unique project key');
+    k += 'X';
+  }
   return k;
 }
 
