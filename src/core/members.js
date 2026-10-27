@@ -9,11 +9,14 @@ export const nameFromEmail = email =>
     .replace(/[._-]+/g, ' ')
     .replace(/\b\w/g, c => c.toUpperCase());
 
-/* Adds a member for each address not already in the workspace (each address once); returns the ones added. */
+/* Adds each new email identity once, ignoring case; returns the members added. */
 export function addMembers(data, emails, { role, team }, newId) {
   const added = [];
+  const knownEmails = new Set(data.members.map(m => m.email?.toLowerCase()).filter(Boolean));
   for (const email of emails) {
-    if (data.members.some(m => m.email === email)) continue;
+    const identity = email.toLowerCase();
+    if (knownEmails.has(identity)) continue;
+    knownEmails.add(identity);
     const m = { id: newId('m'), name: nameFromEmail(email), email, role, team, title: role, c: '#6B7280', status: 'active', last: null, tz: '—' };
     data.members.push(m);
     added.push(m);
