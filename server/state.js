@@ -115,6 +115,8 @@ export function normalizeState(input) {
   for (const p of d.projects) {
     nonempty(p.name, 'project.name');
     nonempty(p.key, 'project.key');
+    need(/^[A-Za-z][A-Za-z0-9]{1,5}$/.test(p.key), 'project.key', 'must be 2-6 letters or digits, starting with a letter');
+    p.key = p.key.toUpperCase();
     need(!projectKeys.has(p.key.toUpperCase()), 'project.key', 'duplicate project key');
     projectKeys.add(p.key.toUpperCase());
     need(Object.hasOwn(PSTAT, p.status), 'project.status', 'unknown status');
