@@ -34,8 +34,14 @@ const cleanColor = color => {
 export function labelList(data) {
   const list = (data.labels ?? DEFAULT_LABELS).map(l => ({ id: l.id, name: l.name, color: l.color }));
   const extra = [];
+  const known = new Set(list.map(l => String(l.id).toLowerCase()));
   for (const t of data.tasks)
-    for (const id of t.labels || []) if (![...list, ...extra].some(l => sameLabel(l.id, id))) extra.push({ id, name: String(id), color: 'gray' });
+    for (const id of t.labels || []) {
+      const identity = String(id).toLowerCase();
+      if (known.has(identity)) continue;
+      known.add(identity);
+      extra.push({ id, name: String(id), color: 'gray' });
+    }
   extra.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   return [...list, ...extra];
 }
