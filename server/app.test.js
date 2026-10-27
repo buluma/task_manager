@@ -173,8 +173,8 @@ test('closeMergedReviews moves Review tasks whose PR merged to Done, once, and t
     const data = {
       me: 'u1',
       members: [{ id: 'u1', name: 'Me' }],
-      projects: [{ id: 'p1', key: 'A', name: 'A' }],
-      tasks: [task('t1', 'A-1', 'review'), task('t2', 'A-2', 'review'), task('t3', 'A-3', 'progress')],
+      projects: [{ id: 'p1', key: 'AA', name: 'A' }],
+      tasks: [task('t1', 'AA-1', 'review'), task('t2', 'AA-2', 'review'), task('t3', 'AA-3', 'progress')],
       comments: [
         { id: 'c1', task: 't1', at: 1, text: 'PR: https://github.com/o/r/pull/1' },
         { id: 'c2', task: 't2', at: 1, text: 'PR: https://github.com/o/r/pull/2' },
@@ -188,7 +188,7 @@ test('closeMergedReviews moves Review tasks whose PR merged to Done, once, and t
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ baseRev: 0, state: { data, prefs: {} } }),
     });
-    assert.deepEqual(await app.closeMergedReviews(), ['A-1']);
+    assert.deepEqual(await app.closeMergedReviews(), ['AA-1']);
     let d = await read();
     assert.deepEqual(
       d.tasks.map(t => t.status),
@@ -243,11 +243,11 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
       me: 'u1',
       members: [{ id: 'u1', name: 'Me' }],
       projects: [
-        { id: 'p1', key: 'A', name: 'A', repo: 'o/r' },
-        { id: 'p2', key: 'B', name: 'B', repo: 'o/gone' },
-        { id: 'p3', key: 'C', name: 'C' },
+        { id: 'p1', key: 'AA', name: 'A', repo: 'o/r' },
+        { id: 'p2', key: 'BB', name: 'B', repo: 'o/gone' },
+        { id: 'p3', key: 'CC', name: 'C' },
       ],
-      tasks: [task('t1', 'A-1', 'progress'), task('t2', 'A-2', 'todo'), task('t3', 'A-3', 'done'), task('t4', 'A-4', 'progress')],
+      tasks: [task('t1', 'AA-1', 'progress'), task('t2', 'AA-2', 'todo'), task('t3', 'AA-3', 'done'), task('t4', 'AA-4', 'progress')],
       comments: [],
       activity: [],
       notifs: [],
@@ -259,8 +259,8 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
     });
 
     // first look at a repo: link what names a task, move nothing
-    list = [pr(1, 'open', 'fix (A-1)'), pr(2, 'merged', 'old work', 'Implements A-3.')];
-    assert.deepEqual((await app.syncProjectPrs()).sort(), ['linked A-1 to o/r#1', 'linked A-3 to o/r#2']);
+    list = [pr(1, 'open', 'fix (AA-1)'), pr(2, 'merged', 'old work', 'Implements AA-3.')];
+    assert.deepEqual((await app.syncProjectPrs()).sort(), ['linked AA-1 to o/r#1', 'linked AA-3 to o/r#2']);
     assert.deepEqual(asked.sort(), ['o/gone', 'o/r']);
     let d = await read();
     assert.deepEqual(
@@ -279,14 +279,19 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
       repos: { 'o/r': { 'o/r#1': 'open', 'o/r#2': 'merged' } },
     });
 
-    // later: #1 closed unmerged, #3 opened for A-2, #4 opened and merged between two looks for A-4
-    list = [pr(1, 'closed', 'fix (A-1)'), pr(3, 'open', 'x', 'Fixes A-2'), pr(4, 'merged', 'A-4 quick fix'), pr(2, 'merged', 'old work', 'Implements A-3.')];
+    // later: #1 closed unmerged, #3 opened for AA-2, #4 opened and merged between two looks for AA-4
+    list = [
+      pr(1, 'closed', 'fix (AA-1)'),
+      pr(3, 'open', 'x', 'Fixes AA-2'),
+      pr(4, 'merged', 'AA-4 quick fix'),
+      pr(2, 'merged', 'old work', 'Implements AA-3.'),
+    ];
     assert.deepEqual((await app.syncProjectPrs()).sort(), [
-      'A-1: o/r#1 closed without merging',
-      'A-2: o/r#3 opened, moved to Review',
-      'A-4: o/r#4 opened, moved to Review',
-      'linked A-2 to o/r#3',
-      'linked A-4 to o/r#4',
+      'AA-1: o/r#1 closed without merging',
+      'AA-2: o/r#3 opened, moved to Review',
+      'AA-4: o/r#4 opened, moved to Review',
+      'linked AA-2 to o/r#3',
+      'linked AA-4 to o/r#4',
     ]);
     d = await read();
     assert.deepEqual(
@@ -331,8 +336,8 @@ test('GitHub failing is logged at once, raised in the Inbox once it has lasted 1
     const data = {
       me: 'u1',
       members: [{ id: 'u1', name: 'Me' }],
-      projects: [{ id: 'p1', key: 'A', name: 'A', repo: 'o/r' }],
-      tasks: [{ id: 't1', key: 'A-1', title: 'x', status: 'review', project: 'p1', labels: [], subtasks: [], order: 1, created: 1, updated: 1 }],
+      projects: [{ id: 'p1', key: 'AA', name: 'A', repo: 'o/r' }],
+      tasks: [{ id: 't1', key: 'AA-1', title: 'x', status: 'review', project: 'p1', labels: [], subtasks: [], order: 1, created: 1, updated: 1 }],
       comments: [{ id: 'c1', task: 't1', at: 1, text: 'PR: https://github.com/o/r/pull/1' }],
       activity: [],
       notifs: [],
@@ -385,11 +390,11 @@ test('the merge check remembers the tasks it moved across a restart, beside the 
   const at = () => `http://127.0.0.1:${app.address().port}`;
   const state = async () => (await (await fetch(`${at()}/api/state`)).json()).state;
   try {
-    const task = { id: 't1', key: 'A-1', title: 'x', status: 'review', project: 'p1', labels: [], subtasks: [], order: 1, created: 1, updated: 1 };
+    const task = { id: 't1', key: 'AA-1', title: 'x', status: 'review', project: 'p1', labels: [], subtasks: [], order: 1, created: 1, updated: 1 };
     const data = {
       me: 'u1',
       members: [{ id: 'u1', name: 'Me' }],
-      projects: [{ id: 'p1', key: 'A', name: 'A' }],
+      projects: [{ id: 'p1', key: 'AA', name: 'A' }],
       tasks: [task],
       comments: [{ id: 'c1', task: 't1', at: 1, text: 'PR: https://github.com/o/r/pull/1' }],
       activity: [],
@@ -401,7 +406,7 @@ test('the merge check remembers the tasks it moved across a restart, beside the 
       body: JSON.stringify({ baseRev: 0, state: { data, prefs: {} } }),
     });
     fs.writeFileSync(path.join(path.dirname(dataFile), 'pr-seen.json'), JSON.stringify({ repos: { 'o/r': { 'o/r#1': 'open' } } }));
-    assert.deepEqual(await app.closeMergedReviews(), ['A-1']);
+    assert.deepEqual(await app.closeMergedReviews(), ['AA-1']);
     // put back in Review by hand, then the server restarts
     const s = await state();
     s.data.tasks[0].status = 'review';
