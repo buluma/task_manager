@@ -58,12 +58,22 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-/* `token` (GR8R_TOKEN) guards the task, project and priority APIs. /api/rev and /api/state stay open because
-   the browser app syncs through them without credentials, so the token stops casual API use, not a determined
-   write to the whole state; keep the server on a private interface. `githubToken` is for PR states (github.js);
-   `prStates` and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
-export function createApp({ dataFile, distDir, now = () => new Date(), token, githubToken, githubFetch = globalThis.fetch, prStates, pulls }) {
+/* `token` (GR8R_TOKEN) guards the task, project and priority APIs. /api/rev and /api/state stay open for browser
+   sync, so every request must also use a configured Host. `githubToken` is for PR states (github.js); `prStates`
+   and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
+export function createApp({
+  dataFile,
+  distDir,
+  now = () => new Date(),
+  token,
+  allowedHosts = ['localhost', '127.0.0.1', '::1'],
+  githubToken,
+  githubFetch = globalThis.fetch,
+  prStates,
+  pulls,
+}) {
   let current = readStored(dataFile);
+  const trustedHosts = new Set(allowedHosts.map(normalizeHostname).filter(Boolean));
 
   /* GitHub refusing or unreachable (github.js) stops PR states, the PR finder and the merge check. The first failure
      of an outage is logged at once; it is raised in the Inbox only if GitHub is still failing 15 minutes later, so a
@@ -543,6 +553,17 @@ export function createApp({ dataFile, distDir, now = () => new Date(), token, gi
   }
 
   const server = http.createServer((req, res) => {
+    let hostname;
+    try {
+      const host = req.headers.host;
+      if (typeof host === 'string') {
+        const parsed = new URL(`http://${host}`);
+        if (!parsed.username && !parsed.password && parsed.pathname === '/' && !parsed.search && !parsed.hash) hostname = normalizeHostname(parsed.hostname);
+      }
+    } catch {
+      // Invalid Host values are refused below.
+    }
+    if (!hostname || !trustedHosts.has(hostname)) return json(res, 403, { error: 'untrusted host' });
     const url = new URL(req.url, 'http://x');
     const route = url.pathname === '/api/state' ? handleState : url.pathname.startsWith('/api/') ? handleApi : handleStatic;
     Promise.resolve(route(req, res, url)).catch(e => {
@@ -555,6 +576,13 @@ export function createApp({ dataFile, distDir, now = () => new Date(), token, gi
   server.closeMergedReviews = closeMergedReviews;
   server.syncProjectPrs = syncProjectPrs;
   return server;
+}
+
+function normalizeHostname(hostname) {
+  return String(hostname)
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
 }
 
 function isFile(file) {
