@@ -16,9 +16,13 @@ const dataFile = process.env.GR8R_DATA || path.join(os.homedir(), '.gr8r', 'stat
 const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
 const token = process.env.GR8R_TOKEN || undefined;
+const allowedHosts = (process.env.GR8R_ALLOWED_HOSTS || 'localhost,127.0.0.1,::1')
+  .split(',')
+  .map(host => host.trim())
+  .filter(Boolean);
 const githubToken = process.env.GR8R_GITHUB_TOKEN || undefined;
 
-const app = createApp({ dataFile, distDir, token, githubToken });
+const app = createApp({ dataFile, distDir, token, allowedHosts, githubToken });
 await listenAll(app, port, hosts);
 
 /* The PR finder links PRs in each project's repo to the tasks they name and moves a task to Review when its PR opens;
