@@ -21,9 +21,15 @@ export function linkedPrRefs(data) {
 /* Tasks in Review and the PR their icon shows (the newest linked), as { id, key, ref }: the ones a merge moves to Done. */
 export function reviewPrs(data) {
   const comments = data.comments || [];
+  const commentsByTask = new Map();
+  for (const comment of comments) {
+    const taskComments = commentsByTask.get(comment.task) || [];
+    taskComments.push(comment);
+    commentsByTask.set(comment.task, taskComments);
+  }
   return data.tasks
     .filter(t => t.status === 'review' && !t.archived)
-    .map(t => ({ t, pr: prLinkOf(comments.filter(c => c.task === t.id)) }))
+    .map(t => ({ t, pr: prLinkOf(commentsByTask.get(t.id) || []) }))
     .filter(x => x.pr)
     .map(({ t, pr }) => ({ id: t.id, key: t.key, ref: prRef(pr) }));
 }
