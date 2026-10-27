@@ -137,13 +137,28 @@ function fields(v, keys) {
 }
 
 /* Descriptions are small HTML: keep paragraph and line breaks, drop the tags, decode the entities the server writes. */
+const stripTags = html => {
+  let out = '';
+  let tagStart = -1;
+  for (let i = 0; i < html.length; i++) {
+    if (tagStart === -1) {
+      if (html[i] === '<') tagStart = i;
+      else out += html[i];
+    } else if (html[i] === '>') {
+      out += i === tagStart + 1 ? '<>' : ' ';
+      tagStart = -1;
+    }
+  }
+  return tagStart === -1 ? out : out + html.slice(tagStart);
+};
 const strip = html =>
-  (html || '')
-    .replace(/<li>/g, '\n• ')
-    .replace(/<\/(?:p|h[1-6]|pre|blockquote|ul|ol)>/g, '\n\n')
-    .replace(/<hr>/g, '\n---\n')
-    .replace(/<br\s*\/?>/g, '\n')
-    .replace(/<[^>]+>/g, ' ')
+  stripTags(
+    (html || '')
+      .replace(/<li>/g, '\n• ')
+      .replace(/<\/(?:p|h[1-6]|pre|blockquote|ul|ol)>/g, '\n\n')
+      .replace(/<hr>/g, '\n---\n')
+      .replace(/<br\s*\/?>/g, '\n'),
+  )
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
