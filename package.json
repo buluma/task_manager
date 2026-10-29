@@ -19,7 +19,7 @@
     "gr8r": "bin/gr8r.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.23.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

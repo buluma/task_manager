@@ -11,7 +11,7 @@ if (globalThis.Bun) {
     },
   });
 } else {
-  // The app, server and CLI run on Node 18, but this harness needs registerHooks: say so rather than fail obscurely.
+  // The app, server and CLI require Node 22.23.4; this harness also needs registerHooks.
   if (typeof nodeModule.registerHooks !== 'function') throw new Error(`the app tests need Node 22.15 or newer (this is ${process.version}); see .nvmrc`);
   nodeModule.registerHooks({
     resolve: (spec, ctx, next) => (spec === 'virtual:icons' ? { url: 'data:text/javascript,export const ICONS = {}', shortCircuit: true } : next(spec, ctx)),

@@ -6,7 +6,7 @@ A calm, structured project management workspace: home dashboard, inbox, my tasks
 
 ## Getting started
 
-Requires [Bun](https://bun.sh) (`.bun-version` pins the version CI uses) for installs, scripts and tests, and Node.js 18 or newer (`.nvmrc` pins 22) for the server and CLI.
+Requires [Bun](https://bun.sh) (`.bun-version` pins the version CI uses) for installs, scripts and tests, and Node.js 22.23.4 or newer for the server and CLI.
 
 ```bash
 bun install
