@@ -88,7 +88,7 @@ export function sItem(route, label, icon, opt = {}) {
 export function renderSidebar() {
   const u = S.ui,
     d = D();
-  const unreadInbox = d.notifs.filter(n => !n.read && n.type !== 'update').length;
+  const unreadInbox = notifsHere().filter(n => !n.read && n.type !== 'update').length;
   const myOpen = allTasks().filter(t => t.assignee === d.me && isOpen(t) && t.due && diffD(parse(t.due), TODAY) <= 0).length;
   const projs = visibleProjects().filter(p => p.status !== 'complete');
   const inProj = u.route === 'project' ? u.params.id : null;
