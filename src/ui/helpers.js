@@ -72,10 +72,11 @@ export function hl(text, q) {
   if (i < 0) return esc(text);
   return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
 }
-/* A comment's text is stored as written and rendered as markdown when shown, with @mentions of members marked. */
+/* A comment's text is stored as written and rendered as markdown when shown, with @mentions of members marked and
+   images stored on the server shown. */
 export const fmtComment = txt =>
   markMentions(
-    markdownToHtml(txt || ''),
+    markdownToHtml(txt || '', { images: true }),
     D().members.map(m => m.name),
   );
 /* One line of comment text (an Inbox snippet): escaped as is, with mentions marked. */
