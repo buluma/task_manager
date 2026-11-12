@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 /* gr8r: manage tasks on the sync server from the shell. See `gr8r help`. */
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadRepoEnv } from '../server/env.js';
 
@@ -30,6 +32,8 @@ const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http
   comment edit KEY COMMENT_ID TEXT   replace a comment's text (keeps its author and date)
   comment rm KEY COMMENT_ID
   pr link KEY URL                record a GitHub PR on a task (a comment; linking twice is a no-op)
+  attach KEY FILE [TEXT]         upload a png, jpeg, gif or webp image (at most 5 MB) and comment it on the task, under TEXT
+  file get URL [-o PATH]         download an attached image (/files/... from a comment) to PATH, default its name here
   projects [--archived] [--workspace personal|work]
   project show KEY
   project add NAME [--key KEY] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE] [--lead MEMBER] [--repo OWNER/NAME] [--workspace personal|work]
@@ -96,6 +100,7 @@ const OPTIONS = {
   team: { type: 'string' },
   member: { type: 'string', multiple: true },
   date: { type: 'string' },
+  out: { type: 'string', short: 'o' },
   json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
@@ -103,24 +108,32 @@ const OPTIONS = {
 class CliError extends Error {}
 
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+/* What the server takes as an image upload, by extension; it checks the bytes itself. */
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+/* A stored image's name, at the end of a /files/ path or URL, or on its own. */
+const FILE_REF = /(?:^|\/files\/)([0-9a-f]{64}\.(?:png|jpg|gif|webp))$/;
 
-async function api(method, route, body) {
-  let res;
+async function send(method, route, body, type) {
   try {
-    res = await fetch(BASE + route, {
+    return await fetch(BASE + route, {
       method,
       headers: {
-        ...(body && { 'content-type': 'application/json' }),
+        ...(type && { 'content-type': type }),
         ...(TOKEN && { authorization: `Bearer ${TOKEN}` }),
         ...(AGENT && { 'x-gr8r-agent': AGENT }),
       },
-      body: body && JSON.stringify(body),
+      body,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (e) {
     if (e.name === 'TimeoutError') throw new CliError(`${BASE} did not answer within ${TIMEOUT_MS / 1000}s. Check GR8R_URL and that the server is running`);
     throw new CliError(`cannot reach ${BASE} (${e.cause?.code || e.cause?.message || e.message}). Set GR8R_URL to the server, e.g. http://100.x.y.z:8787`);
   }
+}
+
+/* `body` is sent as JSON, or as-is with `type` (an upload). */
+async function api(method, route, body, type) {
+  const res = await send(method, route, body && (type ? body : JSON.stringify(body)), body && (type || 'application/json'));
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new CliError(data.error || `server answered ${res.status}`);
   return data;
@@ -328,6 +341,42 @@ async function main(argv) {
       if (existing) return out(existing, `${prUrl} is already linked to ${taskKey.toUpperCase()}`);
       const { comment } = await api('POST', route, { text });
       return out(comment, `linked ${taskKey.toUpperCase()}  ${prUrl}`);
+    }
+    case 'attach': {
+      if (rest.length < 2) throw new CliError('attach needs a task key and an image file');
+      const [taskKey, file, ...words] = rest;
+      const type = IMAGE_TYPES[path.extname(file).toLowerCase()];
+      if (!type) throw new CliError(`${file}: only png, jpeg, gif or webp images can be attached`);
+      let bytes;
+      try {
+        bytes = fs.readFileSync(file);
+      } catch (e) {
+        throw new CliError(`cannot read ${file} (${e.code || e.message})`);
+      }
+      const route = `/api/tasks/${encodeURIComponent(taskKey)}`;
+      // Look the task up first, so a mistyped key does not leave an upload nothing points to.
+      await api('GET', route);
+      const { file: stored } = await api('POST', '/api/files', bytes, type);
+      const alt = path.basename(file).replace(/[[\]\n]/g, '');
+      const text = `${words.length ? `${words.join(' ')}\n\n` : ''}![${alt}](${stored.url})`;
+      const { comment } = await api('POST', `${route}/comments`, { text });
+      return out({ comment, file: stored }, `attached ${path.basename(file)} to ${taskKey.toUpperCase()}  ${stored.url}`);
+    }
+    case 'file': {
+      if (rest[0] !== 'get' || rest.length !== 2) throw new CliError(`file needs: get URL [-o PATH]\n\n${HELP}`);
+      const name = rest[1].match(FILE_REF)?.[1];
+      if (!name) throw new CliError(`not a gr8r file: ${rest[1]} (expected /files/<sha256>.<png|jpg|gif|webp>)`);
+      // Always from this server: the name is all that is taken from a full URL.
+      const res = await send('GET', `/files/${name}`);
+      if (!res.ok) throw new CliError(res.status === 404 ? `no such file: ${name}` : `server answered ${res.status}`);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      const dest = v.out ?? name;
+      try {
+        fs.writeFileSync(dest, bytes, { flag: 'wx' });
+      } catch (e) {
+        throw new CliError(e.code === 'EEXIST' ? `${dest} already exists` : `cannot write ${dest} (${e.code || e.message})`);
+      }
+      return out({ path: dest, size: bytes.length, type: res.headers.get('content-type') }, `saved ${dest} (${bytes.length} bytes)`);
     }
     case 'notify': {
       if (!rest.length) throw new CliError('notify needs some text');
