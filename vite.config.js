@@ -60,6 +60,8 @@ export default defineConfig({
         // The API refuses writes whose Origin differs from the Host it receives. changeOrigin rewrites Host to the target, so rewrite Origin to match.
         configure: proxy => proxy.on('proxyReq', req => req.getHeader('origin') && req.setHeader('origin', 'http://127.0.0.1:8787')),
       },
+      // Images attached to comments.
+      '/files': { target: 'http://127.0.0.1:8787', changeOrigin: true },
     },
   },
 });

@@ -35,9 +35,9 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const run = (args, env = { GR8R_URL: url }) =>
+const run = (args, env = { GR8R_URL: url }, cwd) =>
   new Promise(resolve =>
-    execFile(process.execPath, [BIN, ...args], { env: { PATH: process.env.PATH, GR8R_ENV_FILE: '', ...env } }, (err, stdout, stderr) =>
+    execFile(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH, GR8R_ENV_FILE: '', ...env } }, (err, stdout, stderr) =>
       resolve({ code: err?.code ?? 0, stdout, stderr }),
     ),
   );
@@ -399,4 +399,53 @@ test('show prints the start date above the due date, and - when unset', async ()
   assert.match((await run(['show', 'GR-1'])).stdout, /start {5}2026-10-19\ndue {7}2026-10-21/);
   await run(['add', 'beta']);
   assert.match((await run(['show', 'GR-2'])).stdout, /start {5}-\ndue {7}-/);
+});
+
+test('attach uploads an image and comments it on the task; file get downloads it again', async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  const shot = path.join(dir, 'screen [1].png');
+  fs.writeFileSync(shot, png);
+  await run(['add', 'ship it']);
+  await run(['agent', 'add', 'Claude']);
+  const attach = await run(['attach', 'gr-1', shot, 'the', 'broken', 'header', '--as', 'Claude']);
+  assert.equal(attach.code, 0, attach.stderr);
+  assert.match(attach.stdout, /attached screen \[1\]\.png to GR-1/);
+  const [comment] = JSON.parse((await run(['comments', 'GR-1', '--json'])).stdout);
+  const url = comment.text.match(/\((\/files\/[0-9a-f]{64}\.png)\)$/)?.[1];
+  assert.ok(url, comment.text);
+  assert.equal(comment.text, `the broken header\n\n![screen 1.png](${url})`);
+  assert.equal(comment.by, 'agent-claude');
+  assert.equal((await run(['attach', 'GR-1', shot])).code, 0, 'no caption is fine');
+
+  const out = path.join(dir, 'out.png');
+  const get = await run(['file', 'get', url, '-o', out]);
+  assert.equal(get.code, 0, get.stderr);
+  assert.match(get.stdout, new RegExp(`saved ${out}`));
+  assert.deepEqual(fs.readFileSync(out), png);
+  const again = await run(['file', 'get', url, '-o', out]);
+  assert.notEqual(again.code, 0, 'an existing file is never overwritten');
+  assert.match(again.stderr, /already exists/);
+  const name = url.slice('/files/'.length);
+  const full = await run(['file', 'get', `${url.replace('/files', 'https://elsewhere.example/files')}`], undefined, dir);
+  assert.equal(full.code, 0, full.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(dir, name)), png, 'a full URL is fetched from this server, into the current directory');
+});
+
+test('attach and file get refuse what they cannot handle', async () => {
+  await run(['add', 'ship it']);
+  const txt = path.join(dir, 'notes.txt');
+  fs.writeFileSync(txt, 'hello');
+  const png = path.join(dir, 'a.png');
+  fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  assert.match((await run(['attach', 'GR-1', txt])).stderr, /png, jpeg, gif or webp/);
+  assert.match((await run(['attach', 'GR-1', path.join(dir, 'missing.png')])).stderr, /cannot read/);
+  assert.match((await run(['attach', 'GR-9', png])).stderr, /no task GR-9/);
+  assert.equal(fs.existsSync(path.join(dir, 'files')), false, 'nothing is uploaded for a task that does not exist');
+  fs.writeFileSync(path.join(dir, 'fake.png'), 'not an image');
+  assert.match((await run(['attach', 'GR-1', path.join(dir, 'fake.png')])).stderr, /png, jpeg, gif or webp/);
+  assert.notEqual((await run(['attach', 'GR-1'])).code, 0);
+  assert.match((await run(['file', 'get', 'https://example.com/a.png'])).stderr, /not a gr8r file/);
+  assert.match((await run(['file', 'get', `/files/${'0'.repeat(64)}.png`, '-o', path.join(dir, 'x.png')])).stderr, /no such file/);
+  assert.equal(fs.existsSync(path.join(dir, 'x.png')), false);
+  assert.notEqual((await run(['file', 'nope'])).code, 0);
 });

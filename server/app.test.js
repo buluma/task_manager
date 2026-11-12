@@ -496,3 +496,59 @@ test('a failed first write does not publish a workspace', async () => {
     error.mock.restore();
   }
 });
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const upload = (body, headers = {}) => fetch(`${base}/api/files`, { method: 'POST', headers: { 'content-type': 'image/png', ...headers }, body });
+
+test('an uploaded image is stored beside the state by its content and served back from /files/', async () => {
+  const r = await upload(PNG);
+  assert.equal(r.status, 201);
+  const { file } = await r.json();
+  assert.match(file.url, /^\/files\/[0-9a-f]{64}\.png$/);
+  assert.deepEqual([file.type, file.size], ['image/png', PNG.length]);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'data', file.url)), PNG);
+  assert.deepEqual((await (await upload(PNG)).json()).file, file, 'the same bytes give the same file');
+
+  const got = await fetch(base + file.url);
+  assert.equal(got.status, 200);
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), PNG);
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(got.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.match(got.headers.get('content-security-policy'), /default-src 'none'/);
+  const head = await fetch(base + file.url, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+});
+
+test('uploads take only png, jpeg, gif or webp, by content, up to 5 MB, from this origin', async () => {
+  assert.equal((await upload(PNG, { 'content-type': 'application/json' })).status, 415);
+  assert.equal((await upload('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>', { 'content-type': 'image/svg+xml' })).status, 415);
+  assert.equal((await upload('not really a png')).status, 415);
+  assert.equal((await upload('')).status, 400);
+  const big = await upload(Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]));
+  assert.equal(big.status, 413);
+  assert.match((await big.json()).error, /5 MB/);
+  assert.equal((await upload(PNG, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await fetch(`${base}/api/files`)).status, 405);
+  assert.equal(fs.existsSync(path.join(dir, 'data', 'files')), false, 'nothing refused is written');
+});
+
+test('/files/ serves only stored image names and never anything else on disk', async () => {
+  await put({ baseRev: 0, state });
+  const { file } = await (await upload(PNG)).json();
+  fs.writeFileSync(path.join(dir, 'data', 'files', 'notes.txt'), 'secret');
+  for (const p of [
+    '/files/notes.txt',
+    '/files/..%2fstate.json',
+    `/files/${'0'.repeat(64)}.png`,
+    `${file.url}/x`,
+    file.url.replace('.png', '.svg'),
+    '/files/',
+  ]) {
+    const r = await fetch(base + p);
+    assert.equal(r.status, 404, p);
+    assert.doesNotMatch(await r.text(), /secret|"rev"/, p);
+  }
+  assert.equal((await fetch(base + file.url, { method: 'POST' })).status, 405);
+});

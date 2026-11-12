@@ -17,6 +17,7 @@ import { cycleStart, rollCycles } from '../src/core/cycles.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
 import { changeLabel, createLabel, deleteLabel, listLabels } from './labels.js';
+import { FILE_NAME, FILE_TYPES, MAX_FILE, storeFile } from './files.js';
 import {
   addMilestone,
   createMembers,
@@ -59,11 +60,13 @@ const CSP = [
 ].join('; ');
 
 /* `token` (GR8R_TOKEN) guards the task, project and priority APIs. /api/rev and /api/state stay open for browser
-   sync, so every request must also use a configured Host. `githubToken` is for PR states (github.js); `prStates`
+   sync, and /files/ for the images comments show, so every request must also use a configured Host. Uploaded images
+   go to `filesDir`, a files/ folder beside the data file unless given. `githubToken` is for PR states (github.js); `prStates`
    and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
 export function createApp({
   dataFile,
   distDir,
+  filesDir = path.join(path.dirname(dataFile), 'files'),
   now = () => new Date(),
   token,
   allowedHosts = ['localhost', '127.0.0.1', '::1'],
@@ -122,31 +125,51 @@ export function createApp({
     res.end(JSON.stringify(body));
   };
 
-  function readBody(req) {
+  function readBody(req, limit = MAX_BODY) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
       req.on('data', c => {
         size += c.length;
         // Keep draining instead of destroying the socket, or the client sees a reset instead of the 413.
-        if (size > MAX_BODY) reject(Object.assign(new Error('too large'), { status: 413 }));
+        if (size > limit) reject(Object.assign(new Error('too large'), { status: 413 }));
         else chunks.push(c);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('end', () => resolve(Buffer.concat(chunks)));
       req.on('error', reject);
     });
   }
 
+  const sameOrigin = req => {
+    if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new ApiError(403, 'cross-origin write refused');
+  };
+
   /* Shared guard for every write: same-origin only, JSON only, bounded size. */
   async function readJson(req, what) {
-    if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new ApiError(403, 'cross-origin write refused');
+    sameOrigin(req);
     if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new ApiError(415, 'content-type must be application/json');
     try {
-      return JSON.parse(await readBody(req));
+      return JSON.parse((await readBody(req)).toString('utf8'));
     } catch (e) {
       if (e.status === 413) throw new ApiError(413, `${what} too large`);
       throw new ApiError(400, 'invalid JSON');
     }
+  }
+
+  /* An image upload: the raw bytes, same-origin, at most MAX_FILE. storeFile checks what the bytes really are. */
+  async function readImage(req) {
+    sameOrigin(req);
+    if (!/^image\//.test(req.headers['content-type'] || '')) throw new ApiError(415, 'content-type must be an image (png, jpeg, gif or webp)');
+    let buf;
+    try {
+      buf = await readBody(req, MAX_FILE);
+    } catch (e) {
+      if (e.status === 413) throw new ApiError(413, `image too large: at most ${MAX_FILE / 1024 / 1024} MB`);
+      throw e;
+    }
+    if (!buf.length) throw new ApiError(400, 'empty upload');
+    const name = storeFile(filesDir, buf);
+    return { url: `/files/${name}`, type: FILE_TYPES[path.extname(name).slice(1)], size: buf.length };
   }
 
   async function handleState(req, res) {
@@ -248,6 +271,10 @@ export function createApp({
     const named = req.headers['x-gr8r-agent'];
     const actor = named === undefined ? undefined : findAgent(needState().data, named).id;
     const mutate = change => mutateAs(actor, change);
+    if (what === 'files' && parts.length === 1) {
+      allow('POST');
+      return json(res, 201, { file: await readImage(req) });
+    }
     if (what === 'agents' && parts.length === 1) {
       allow('GET', 'POST');
       if (method === 'GET') return json(res, 200, { agents: listAgents(needState().data) });
@@ -429,6 +456,27 @@ export function createApp({
     fs.createReadStream(file).pipe(res);
   }
 
+  /* Stored images, open like /api/state so an <img> in a comment can load them. Only names storeFile could have
+     written are looked up, so nothing else beside the state can be read through here. */
+  function handleFile(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('allow', 'GET, HEAD');
+      return json(res, 405, { error: 'method not allowed' });
+    }
+    const name = url.pathname.slice('/files/'.length);
+    const file = path.join(filesDir, name);
+    if (!FILE_NAME.test(name) || !isFile(file)) return json(res, 404, { error: 'no such file' });
+    // A name is its content, so it never changes; the CSP keeps the image inert if it is opened on its own.
+    res.writeHead(200, {
+      'content-type': FILE_TYPES[path.extname(name).slice(1)],
+      'cache-control': 'public, max-age=31536000, immutable',
+      'content-security-policy': "default-src 'none'",
+      'x-content-type-options': 'nosniff',
+    });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
+  }
+
   /* What the GitHub sync has seen, in pr-seen.json beside the data file: the state each PR of a project repo was in at
      the PR finder's last look (`repos`), and the "<task id> <PR ref>" pairs the merge check has moved (`moved`). An
      unreadable file starts over, which only relinks. */
@@ -570,7 +618,14 @@ export function createApp({
     } catch {
       return json(res, 400, { error: 'invalid request target' });
     }
-    const route = url.pathname === '/api/state' ? handleState : url.pathname.startsWith('/api/') ? handleApi : handleStatic;
+    const route =
+      url.pathname === '/api/state'
+        ? handleState
+        : url.pathname.startsWith('/api/')
+          ? handleApi
+          : url.pathname.startsWith('/files/')
+            ? handleFile
+            : handleStatic;
     Promise.resolve(route(req, res, url)).catch(e => {
       if (e instanceof ApiError) return json(res, e.status, { error: e.message });
       console.error(e);
