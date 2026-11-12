@@ -7,6 +7,7 @@ import { adoptPriorities } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, removeComment } from '../core/comments.js';
+import { imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
@@ -755,6 +756,53 @@ A.delComment = el => {
   mutate(() => removeComment(D(), c));
   toast('Comment deleted', { action: 'Undo', onAction: () => restore(snap) });
 };
+/* Images pasted or dropped into a comment box are uploaded and put into the draft as markdown, at the caret. */
+async function attachImages(ta, files) {
+  const id = ta.dataset.id;
+  for (const f of files) {
+    let url;
+    try {
+      url = await uploadImage(f);
+    } catch (err) {
+      toast(err.message, { kind: 'err' });
+      continue;
+    }
+    // The box may have been drawn again while the upload ran, so find this task's one now.
+    const box = $$('[data-in]').find(x => x.dataset.in === 'draft' && x.dataset.id === id);
+    const text = S.ui.drafts[id] ?? box?.value ?? '';
+    const [start, end] = box && document.activeElement === box ? [box.selectionStart, box.selectionEnd] : [text.length, text.length];
+    const { text: next, caret } = insertImage(text, start, end, imageMarkdown(f.name, url));
+    S.ui.drafts[id] = next;
+    if (box) {
+      box.value = next;
+      box.setSelectionRange(caret, caret);
+      if (box.dataset.autosize != null) autosize(box);
+    }
+  }
+}
+const draftBox = e => {
+  const el = e.target.closest?.('[data-in]');
+  return el?.dataset.in === 'draft' ? el : null;
+};
+document.addEventListener('paste', e => {
+  const ta = draftBox(e);
+  const files = ta ? imagesIn(e.clipboardData?.files) : [];
+  if (!files.length) return;
+  e.preventDefault();
+  attachImages(ta, files);
+});
+document.addEventListener('dragover', e => {
+  if (draftBox(e) && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+});
+document.addEventListener('drop', e => {
+  const ta = draftBox(e);
+  const files = ta ? [...(e.dataTransfer?.files || [])] : [];
+  if (!files.length) return;
+  e.preventDefault();
+  const images = imagesIn(files);
+  if (images.length < files.length) toast('Only png, jpeg, gif or webp images can be attached', { kind: 'err' });
+  attachImages(ta, images);
+});
 A.react = el => {
   const c = D().comments.find(x => x.id === el.dataset.id);
   const e = el.dataset.e;

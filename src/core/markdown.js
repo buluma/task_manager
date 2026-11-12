@@ -1,6 +1,7 @@
 /* A small markdown to HTML converter, shared by the server (task descriptions, opt-in with `descFormat: "markdown"`)
    and the app (comments, rendered when shown). The result goes into the page as HTML, so safety comes from escaping every character of input first
    and only then adding tags of our own: headings, b/i/s/code, lists, pre, blockquote, hr and http(s)/mailto links.
+   With `images` (comments only, for now) an image stored on this server, ![alt](/files/<sha256>.<ext>), shows as one.
    Not a full CommonMark: nested lists are flattened and tables stay as preformatted text. */
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -11,15 +12,19 @@ const MAX_LINK_PART_LENGTH = 2048;
 const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 const MARKDOWN_LINK = new RegExp(`\\[([^\\]]{1,${MAX_LINK_PART_LENGTH}})\\]\\(([^)\\s]{1,${MAX_LINK_PART_LENGTH}})\\)`, 'g');
 const anchor = (href, inner) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+// Only what the server stored (server/files.js), so an image never loads from elsewhere; the CSP would refuse it too.
+const STORED_IMAGE = new RegExp(`!\\[([^\\]]{0,${MAX_LINK_PART_LENGTH}})\\]\\((\\/files\\/[0-9a-f]{64}\\.(?:png|jpg|gif|webp))\\)`, 'g');
+const image = (url, alt) => `<a class="md-img" href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${alt}" loading="lazy"></a>`;
 
 /* Inline markup of one line. Code spans and links are set aside as placeholders first, so what is inside them is
    never read as emphasis, and emphasis never touches a URL. */
-function inline(line) {
+function inline(line, images) {
   const stash = [];
   const hold = html => `\uE000${stash.push(html) - 1}\uE000`;
   let s = line.replace(/\uE000/g, '');
   s = s.replace(/`([^`\n]+)`/g, (m, code) => hold(`<code>${esc(code)}</code>`));
   s = esc(s);
+  if (images) s = s.replace(STORED_IMAGE, (m, alt, url) => hold(image(url, alt)));
   s = s.replace(MARKDOWN_LINK, (m, text, url) => (SAFE_URL.test(url) ? hold(anchor(url, emphasis(text))) : m));
   s = s.replace(/https?:\/\/(?:(?!&quot;|&#39;)[^\s<>])+/g, m => {
     const url = m.replace(/[.,;:!?)\]]+$/, '');
@@ -47,7 +52,8 @@ const BULLET = /^(\s*)(?:[*\-•])\s+(.*)$/;
 const NUMBERED = /^(\s*)\d+[.)]\s+(.*)$/;
 const TABLE = /^\s*\|/;
 
-export function markdownToHtml(text) {
+export function markdownToHtml(text, { images = false } = {}) {
+  const inl = line => inline(line, images);
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const nextNonblank = new Array(lines.length);
   let next = null;
@@ -59,11 +65,11 @@ export function markdownToHtml(text) {
   let para = [];
   let list = null; // { tag: 'ul' | 'ol', items: [html lines per item] }
   const flushPara = () => {
-    if (para.length) out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+    if (para.length) out.push(`<p>${para.map(inl).join('<br>')}</p>`);
     para = [];
   };
   const flushList = () => {
-    if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${i.map(inline).join('<br>')}</li>`).join('')}</${list.tag}>`);
+    if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${i.map(inl).join('<br>')}</li>`).join('')}</${list.tag}>`);
     list = null;
   };
   const flush = () => {
@@ -89,7 +95,7 @@ export function markdownToHtml(text) {
     } else if ((m = HEADING.exec(line))) {
       flush();
       const level = Math.min(m[1].length + 2, 6);
-      out.push(`<h${level}>${inline(m[2])}</h${level}>`);
+      out.push(`<h${level}>${inl(m[2])}</h${level}>`);
     } else if (RULE.test(line)) {
       flush();
       out.push('<hr>');
@@ -104,7 +110,7 @@ export function markdownToHtml(text) {
       const quoted = [];
       for (; i < lines.length && QUOTE.test(lines[i]); i++) quoted.push(QUOTE.exec(lines[i])[1]);
       i--;
-      out.push(`<blockquote>${quoted.map(inline).join('<br>')}</blockquote>`);
+      out.push(`<blockquote>${quoted.map(inl).join('<br>')}</blockquote>`);
     } else if ((m = BULLET.exec(line) || NUMBERED.exec(line))) {
       flushPara();
       const tag = BULLET.test(line) ? 'ul' : 'ol';

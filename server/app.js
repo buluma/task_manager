@@ -60,7 +60,7 @@ const CSP = [
 ].join('; ');
 
 /* `token` (GR8R_TOKEN) guards the task, project and priority APIs. /api/rev and /api/state stay open for browser
-   sync, and /files/ for the images comments show, so every request must also use a configured Host. Uploaded images
+   sync, and /api/files and /files/ for the images comments show, so every request must also use a configured Host. Uploaded images
    go to `filesDir`, a files/ folder beside the data file unless given. `githubToken` is for PR states (github.js); `prStates`
    and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
 export function createApp({
@@ -265,16 +265,18 @@ export function createApp({
       const found = await prStates(refs.filter(r => linked.has(r)));
       return json(res, 200, { prs: Object.fromEntries(refs.map(r => [r, found[r] ?? null])) });
     }
+    /* Open like /api/state, which the app already writes with no token: the app uploads the images pasted into a
+       comment. It is same-origin, image-only and capped, but each upload is kept, so it trusts the tailnet with disk. */
+    if (what === 'files' && parts.length === 1) {
+      allow('POST');
+      return json(res, 201, { file: await readImage(req) });
+    }
     authorize(req, res);
     rollDue();
     // X-Gr8r-Agent attributes a write to a registered agent; it is not authentication (see agents.js).
     const named = req.headers['x-gr8r-agent'];
     const actor = named === undefined ? undefined : findAgent(needState().data, named).id;
     const mutate = change => mutateAs(actor, change);
-    if (what === 'files' && parts.length === 1) {
-      allow('POST');
-      return json(res, 201, { file: await readImage(req) });
-    }
     if (what === 'agents' && parts.length === 1) {
       allow('GET', 'POST');
       if (method === 'GET') return json(res, 200, { agents: listAgents(needState().data) });

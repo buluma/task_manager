@@ -83,20 +83,18 @@ test('/api/rev and /api/state stay open so the app keeps syncing', async () => {
   assert.equal(put.status, 200);
 });
 
-test('with a token set, uploads need it but stored images stay open like /api/state', async () => {
+test('with a token set, uploads and stored images stay open like /api/state, so the app can attach images', async () => {
   await start('s3cret');
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-  const post = async auth => {
-    const r = await fetch(`${base}/api/files`, { method: 'POST', headers: { 'content-type': 'image/png', ...(auth && { authorization: auth }) }, body: png });
-    return { status: r.status, body: await r.json() };
-  };
-  assert.equal((await post()).status, 401);
-  assert.equal((await post('Bearer nope')).status, 401);
-  const r = await post(GOOD);
+  const r = await fetch(`${base}/api/files`, { method: 'POST', headers: { 'content-type': 'image/png' }, body: png });
   assert.equal(r.status, 201);
-  const got = await fetch(base + r.body.file.url);
+  const { file } = await r.json();
+  const got = await fetch(base + file.url);
   assert.equal(got.status, 200);
   assert.equal((await got.arrayBuffer()).byteLength, png.length);
+  const cross = await fetch(`${base}/api/files`, { method: 'POST', headers: { 'content-type': 'image/png', origin: 'https://evil.example' }, body: png });
+  assert.equal(cross.status, 403, 'still same-origin only');
+  await cross.arrayBuffer();
 });
 
 test('without a token the API stays open, as before', async () => {

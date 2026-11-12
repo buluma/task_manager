@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, fields, S, emptyWorkspace } from './app-harness.js';
+import { app, fields, listeners, page, S, emptyWorkspace } from './app-harness.js';
+import { El } from './fake-dom.js';
 import { TEAMS_SEED } from '../src/core/constants.js';
 
 const SRC = new URL('../src/', import.meta.url).pathname;
@@ -197,5 +198,47 @@ test('comment search follows the selected workspace and excludes archived tasks'
     );
   } finally {
     S.ui.workspace = previous;
+  }
+});
+
+test("an image pasted or dropped into a comment box is uploaded and put into that task's draft as markdown", async () => {
+  const box = Object.assign(new El('', { in: 'draft', id: 't1' }), { value: 'look', setSelectionRange() {} });
+  const other = Object.assign(new El('', { in: 'draft', id: 't2' }), { value: '', setSelectionRange() {} });
+  page.root = new El('', {}, [other, box]);
+  S.ui.drafts = { t1: 'look' };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (route, init) => {
+    sent.push([route, init.headers['content-type'], init.body.name]);
+    return { ok: true, json: async () => ({ file: { url: `/files/${init.body.name}` } }) };
+  };
+  const fire = (type, e) => {
+    let prevented = false;
+    for (const fn of listeners[type] || []) fn({ target: box, preventDefault: () => (prevented = true), ...e });
+    return prevented;
+  };
+  const settle = () => new Promise(r => setTimeout(r, 0));
+  try {
+    assert.equal(fire('paste', { clipboardData: { files: [] } }), false, 'pasting text is left to the browser');
+    assert.equal(fire('paste', { clipboardData: { files: [{ name: 'shot.png', type: 'image/png', size: 10 }] } }), true);
+    await settle();
+    assert.equal(S.ui.drafts.t1, 'look\n![shot.png](/files/shot.png)');
+    assert.equal(box.value, S.ui.drafts.t1);
+    assert.equal(other.value, '', "another task's box is untouched");
+
+    const dropped = [
+      { name: 'x.svg', type: 'image/svg+xml', size: 10 },
+      { name: 'b.webp', type: 'image/webp', size: 10 },
+    ];
+    assert.equal(fire('drop', { dataTransfer: { files: dropped, types: ['Files'] } }), true);
+    await settle();
+    assert.equal(S.ui.drafts.t1, 'look\n![shot.png](/files/shot.png)\n![b.webp](/files/b.webp)');
+    assert.deepEqual(sent, [
+      ['/api/files', 'image/png', 'shot.png'],
+      ['/api/files', 'image/webp', 'b.webp'],
+    ]);
+  } finally {
+    globalThis.fetch = realFetch;
+    page.root = null;
   }
 });
