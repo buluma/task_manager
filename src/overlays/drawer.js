@@ -3,7 +3,7 @@
    ===================================================================== */
 import { MOD, TODAY, ago, diffD, esc, fmtDate, parse, relDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { isStoredImage } from '../core/markdown.js';
+import { RICH_TEXT_TAGS, isStoredImage } from '../core/markdown.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { prLookOf } from '../ui/pr-state.js';
 import { D, S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
@@ -36,7 +36,6 @@ function prButton(pr) {
   return `<a class="ibtn ibtn-sm" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer" data-tip="Open PR #${pr.number} · ${esc(pr.repo)}${name ? ` · ${name}` : ''}" aria-label="Open pull request #${pr.number}${name ? `, ${name.toLowerCase()}` : ''}"${color ? ` style="color:${color}"` : ''}>${ic(icon, 15)}</a>`;
 }
 
-const RICH_TEXT_TAGS = new Set(['a', 'b', 'br', 'div', 'em', 'h4', 'i', 'li', 'ol', 'p', 's', 'strike', 'strong', 'u', 'ul']);
 const DROP_RICH_TEXT_TAGS = new Set(['embed', 'iframe', 'math', 'noscript', 'object', 'script', 'style', 'svg', 'template']);
 
 /* Task descriptions come from shared workspace state, but the editor only needs a small set of rich-text tags, and

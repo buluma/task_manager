@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isStoredImage, markMentions, markdownToHtml } from './markdown.js';
+import { RICH_TEXT_TAGS, isStoredImage, markMentions, markdownToHtml } from './markdown.js';
 
 const md = markdownToHtml;
 
@@ -131,4 +131,30 @@ test('isStoredImage accepts only a /files/ url the server stores', () => {
     null,
   ])
     assert.equal(isStoredImage(other), false, String(other));
+});
+
+test('the description editor keeps every tag a markdown description can have', () => {
+  const text = [
+    '# h3',
+    '## h4',
+    '### h5',
+    '#### h6',
+    '**b** *i* ~~s~~ `code` [link](https://x.example)',
+    '- one',
+    '1. two',
+    '> quote',
+    '---',
+    '```',
+    'pre',
+    '```',
+    `![x](/files/${'c'.repeat(64)}.png)`,
+  ].join('\n\n');
+  const tags = new Set([...md(text, { images: true }).matchAll(/<([a-z0-9]+)/g)].map(m => m[1]));
+  tags.delete('img'); // kept by its own check, isStoredImage
+  for (const tag of ['h3', 'h4', 'h5', 'h6', 'b', 'i', 's', 'code', 'a', 'ul', 'ol', 'li', 'blockquote', 'hr', 'pre', 'p'])
+    assert.ok(tags.has(tag), `sample makes ${tag}`);
+  assert.deepEqual(
+    [...tags].filter(t => !RICH_TEXT_TAGS.has(t)),
+    [],
+  );
 });
