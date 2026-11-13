@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { localIso } from './tasks.js';
 
 const BIN = fileURLToPath(new URL('../bin/gr8r.js', import.meta.url));
 const NOW = new Date(2026, 9, 17, 12, 0, 0);
@@ -448,4 +449,35 @@ test('attach and file get refuse what they cannot handle', async () => {
   assert.match((await run(['file', 'get', `/files/${'0'.repeat(64)}.png`, '-o', path.join(dir, 'x.png')])).stderr, /no such file/);
   assert.equal(fs.existsSync(path.join(dir, 'x.png')), false);
   assert.notEqual((await run(['file', 'nope'])).code, 0);
+});
+
+test('file prune lists unreferenced images and only deletes them with --apply', async () => {
+  const files = path.join(dir, 'files');
+  fs.mkdirSync(files);
+  const orphan = `${'a'.repeat(64)}.png`;
+  const kept = `${'b'.repeat(64)}.png`;
+  const old = new Date(NOW - 8 * 86400e3);
+  for (const n of [orphan, kept]) {
+    fs.writeFileSync(path.join(files, n), 'x'.repeat(2048));
+    fs.utimesSync(path.join(files, n), old, old);
+  }
+  await run(['add', 'ship it']);
+  await run(['comment', 'GR-1', `![b](/files/${kept})`]);
+  const dry = await run(['file', 'prune']);
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.match(dry.stdout, new RegExp(`${orphan}  2 KB  last written ${localIso(old)}`));
+  assert.match(dry.stdout, /1 unreferenced image \(2 KB\); run with --apply to delete/);
+  assert.doesNotMatch(dry.stdout, new RegExp(kept));
+  assert.ok(fs.existsSync(path.join(files, orphan)), 'a dry run deletes nothing');
+  const json = JSON.parse((await run(['file', 'prune', '--json'])).stdout);
+  assert.deepEqual(
+    json.map(f => f.name),
+    [orphan],
+  );
+  const apply = await run(['file', 'prune', '--apply']);
+  assert.equal(apply.code, 0, apply.stderr);
+  assert.match(apply.stdout, /deleted 1 unreferenced image \(2 KB\)/);
+  assert.deepEqual(fs.readdirSync(files), [kept]);
+  assert.match((await run(['file', 'prune'])).stdout, /no unreferenced images/);
+  assert.notEqual((await run(['file', 'prune', 'x'])).code, 0);
 });

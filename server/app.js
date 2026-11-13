@@ -17,7 +17,7 @@ import { cycleStart, rollCycles } from '../src/core/cycles.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
 import { changeLabel, createLabel, deleteLabel, listLabels } from './labels.js';
-import { FILE_NAME, FILE_TYPES, MAX_FILE, storeFile } from './files.js';
+import { FILE_NAME, FILE_TYPES, MAX_FILE, storeFile, unreferencedFiles } from './files.js';
 import {
   addMilestone,
   createMembers,
@@ -61,12 +61,14 @@ const CSP = [
 
 /* `token` (GR8R_TOKEN) guards the task, project and priority APIs. /api/rev and /api/state stay open for browser
    sync, and /api/files and /files/ for the images comments show, so every request must also use a configured Host. Uploaded images
-   go to `filesDir`, a files/ folder beside the data file unless given. `githubToken` is for PR states (github.js); `prStates`
+   go to `filesDir`, a files/ folder beside the data file unless given; `backupsDir` (backups/ beside it) holds the
+   daily snapshots, whose images are kept as long as the snapshots are. `githubToken` is for PR states (github.js); `prStates`
    and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
 export function createApp({
   dataFile,
   distDir,
   filesDir = path.join(path.dirname(dataFile), 'files'),
+  backupsDir = path.join(path.dirname(dataFile), 'backups'),
   now = () => new Date(),
   token,
   allowedHosts = ['localhost', '127.0.0.1', '::1'],
@@ -241,6 +243,25 @@ export function createApp({
     if (!current) throw new ApiError(409, 'no workspace yet: open the app once so it can save its starting state');
     return current.state;
   };
+  /* Everything that can point to an uploaded image: the state, its .bak and the snapshots in backupsDir, so restoring
+     one never finds its images gone. A backup that can't be read stops the caller rather than being skipped. */
+  const imageReferences = () => {
+    const texts = [JSON.stringify(needState())];
+    let snaps = [];
+    try {
+      snaps = fs.readdirSync(backupsDir).filter(f => f.endsWith('.json'));
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+    for (const f of [`${dataFile}.bak`, ...snaps.map(f => path.join(backupsDir, f))]) {
+      try {
+        texts.push(fs.readFileSync(f, 'utf8'));
+      } catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+      }
+    }
+    return texts;
+  };
 
   async function handleApi(req, res, url) {
     const parts = url.pathname.split('/').slice(2).map(decodeURIComponent);
@@ -273,6 +294,16 @@ export function createApp({
     }
     authorize(req, res);
     rollDue();
+    // Uploaded images nothing points to any more (files.js); a GET only lists them.
+    if (what === 'files' && key === 'unreferenced' && parts.length === 2) {
+      allow('GET', 'DELETE');
+      const files = unreferencedFiles(filesDir, imageReferences(), { now: now().getTime() });
+      if (method === 'DELETE') {
+        for (const f of files) fs.rmSync(path.join(filesDir, f.name), { force: true });
+        if (files.length) console.log(`Files: deleted ${files.length} unreferenced: ${files.map(f => f.name).join(', ')}`);
+      }
+      return json(res, 200, { files });
+    }
     // X-Gr8r-Agent attributes a write to a registered agent; it is not authentication (see agents.js).
     const named = req.headers['x-gr8r-agent'];
     const actor = named === undefined ? undefined : findAgent(needState().data, named).id;

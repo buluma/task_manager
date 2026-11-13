@@ -552,3 +552,31 @@ test('/files/ serves only stored image names and never anything else on disk', a
   }
   assert.equal((await fetch(base + file.url, { method: 'POST' })).status, 405);
 });
+
+test('/api/files/unreferenced lists, then deletes, old images that neither the state nor a backup mentions', async () => {
+  const files = path.join(dir, 'data', 'files');
+  const name = c => `${c.repeat(64)}.png`;
+  const old = new Date(Date.now() - 8 * 86400e3);
+  await put({ baseRev: 0, state: { ...state, data: { ...state.data, comments: [{ id: 'c1', task: 't1', text: `![x](/files/${name('a')})` }] } } });
+  fs.mkdirSync(path.join(dir, 'data', 'backups'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'data', 'backups', 'state-1.json'), `{"note":"/files/${name('b')}"}`);
+  fs.writeFileSync(`${dataFile}.bak`, `{"note":"/files/${name('c')}"}`);
+  fs.mkdirSync(files, { recursive: true });
+  for (const c of 'abcde') {
+    fs.writeFileSync(path.join(files, name(c)), c);
+    if (c !== 'e') fs.utimesSync(path.join(files, name(c)), old, old);
+  }
+  const list = await fetch(`${base}/api/files/unreferenced`);
+  assert.equal(list.status, 200);
+  const listed = (await list.json()).files;
+  assert.deepEqual(
+    listed.map(f => [f.name, f.size]),
+    [[name('d'), 1]],
+  );
+  assert.ok(fs.existsSync(path.join(files, name('d'))), 'listing deletes nothing');
+  const del = await fetch(`${base}/api/files/unreferenced`, { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  assert.deepEqual((await del.json()).files, listed);
+  assert.deepEqual(fs.readdirSync(files).sort(), ['a', 'b', 'c', 'e'].map(name), 'referenced, backed-up and new images stay');
+  assert.equal((await fetch(`${base}/api/files/unreferenced`, { method: 'POST' })).status, 405);
+});
