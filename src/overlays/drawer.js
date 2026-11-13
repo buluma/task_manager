@@ -3,6 +3,7 @@
    ===================================================================== */
 import { MOD, TODAY, ago, diffD, esc, fmtDate, parse, relDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
+import { isStoredImage } from '../core/markdown.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { prLookOf } from '../ui/pr-state.js';
 import { D, S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
@@ -38,7 +39,8 @@ function prButton(pr) {
 const RICH_TEXT_TAGS = new Set(['a', 'b', 'br', 'div', 'em', 'h4', 'i', 'li', 'ol', 'p', 's', 'strike', 'strong', 'u', 'ul']);
 const DROP_RICH_TEXT_TAGS = new Set(['embed', 'iframe', 'math', 'noscript', 'object', 'script', 'style', 'svg', 'template']);
 
-/* Task descriptions come from shared workspace state, but the editor only needs a small set of rich-text tags. */
+/* Task descriptions come from shared workspace state, but the editor only needs a small set of rich-text tags, and
+   images stored on this server (uploaded by pasting or dropping one in, or from a markdown description). */
 function safeDescription(html) {
   const template = document.createElement('template');
   template.innerHTML = typeof html === 'string' ? html : '';
@@ -57,6 +59,15 @@ function safeDescription(html) {
 
     const tag = node.localName.toLowerCase();
     if (DROP_RICH_TEXT_TAGS.has(tag)) return null;
+    if (tag === 'img') {
+      const src = node.getAttribute('src');
+      if (!isStoredImage(src)) return null;
+      const img = document.createElement('img');
+      img.setAttribute('src', src);
+      img.setAttribute('alt', node.getAttribute('alt') || '');
+      img.setAttribute('loading', 'lazy');
+      return img;
+    }
     if (!RICH_TEXT_TAGS.has(tag)) return cleanChildren(node);
 
     const clean = document.createElement(tag);
@@ -145,7 +156,7 @@ export function drawerHtml(t) {
             .map(([c, i, n]) => `<button class="ibtn ibtn-xs" data-cmd="${c}" data-tip="${n}" aria-label="${n}">${ic(i, 13)}</button>`)
             .join('')}
         </div></div>
-        <div class="rte"><div class="rte-body" id="d-desc" contenteditable="true" data-rte="${t.id}" data-ph="Add a description…" role="textbox" aria-multiline="true" aria-labelledby="d-desc-l">${desc}</div></div>
+        <div class="rte"><div class="rte-body" id="d-desc" contenteditable="true" data-rte="${t.id}" data-ph="Add a description… paste an image" role="textbox" aria-multiline="true" aria-labelledby="d-desc-l">${desc}</div></div>
       </div>
 
       <div class="dsec"><div class="dsec-h"><h3>Subtasks</h3><span class="cnt num">${sd}/${t.subtasks.length}</span>${t.subtasks.length ? `<span style="width:90px;display:flex">${progBar(Math.round((sd / t.subtasks.length) * 100), sd === t.subtasks.length ? 'green' : '')}</span>` : ''}</div>

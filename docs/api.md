@@ -45,6 +45,6 @@ The priority scale lives in the workspace state, so levels added through the API
 
 Task `desc` is plain text by default (HTML-escaped; blank lines start paragraphs). Send `descFormat: "markdown"` with it (`--markdown` in the CLI) to render headings, lists, bold, italic, code, links and quotes; input is always escaped first, so raw HTML never gets through.
 
-Images are stored as files in `files/` beside the state file, never in the state; a comment refers to one with markdown, `![name](/files/<sha256>.png)`, which the app shows as the image (the CLI's `gr8r attach` uploads and comments in one go; in the app, paste or drop an image into the comment box). Only images stored this way are shown, and only in comments: descriptions keep the markdown as text. Nothing deletes a file yet, even when no comment points to it any more.
+Images are stored as files in `files/` beside the state file, never in the state; a comment refers to one with markdown, `![name](/files/<sha256>.png)`, which the app shows as the image (the CLI's `gr8r attach` uploads and comments in one go; in the app, paste or drop an image into the comment box or the description). A description sent with `descFormat: "markdown"` shows them too; a plain one keeps the markdown as text. Only images stored this way are shown. Nothing deletes a file yet, even when no comment or description points to it any more.
 
 Completing a repeating task (`recur`: Daily, Weekly, Every 2 weeks or Monthly) that has a due date schedules the next occurrence, as in the app; the response carries it as `next`.

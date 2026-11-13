@@ -1,7 +1,7 @@
 /* A small markdown to HTML converter, shared by the server (task descriptions, opt-in with `descFormat: "markdown"`)
    and the app (comments, rendered when shown). The result goes into the page as HTML, so safety comes from escaping every character of input first
    and only then adding tags of our own: headings, b/i/s/code, lists, pre, blockquote, hr and http(s)/mailto links.
-   With `images` (comments only, for now) an image stored on this server, ![alt](/files/<sha256>.<ext>), shows as one.
+   With `images` (comments and markdown descriptions) an image stored on this server, ![alt](/files/<sha256>.<ext>), shows as one.
    Not a full CommonMark: nested lists are flattened and tables stay as preformatted text. */
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -13,7 +13,10 @@ const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 const MARKDOWN_LINK = new RegExp(`\\[([^\\]]{1,${MAX_LINK_PART_LENGTH}})\\]\\(([^)\\s]{1,${MAX_LINK_PART_LENGTH}})\\)`, 'g');
 const anchor = (href, inner) => `<a href="${href}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
 // Only what the server stored (server/files.js), so an image never loads from elsewhere; the CSP would refuse it too.
-const STORED_IMAGE = new RegExp(`!\\[([^\\]]{0,${MAX_LINK_PART_LENGTH}})\\]\\((\\/files\\/[0-9a-f]{64}\\.(?:png|jpg|gif|webp))\\)`, 'g');
+const STORED_PATH = '\\/files\\/[0-9a-f]{64}\\.(?:png|jpg|gif|webp)';
+const STORED_IMAGE = new RegExp(`!\\[([^\\]]{0,${MAX_LINK_PART_LENGTH}})\\]\\((${STORED_PATH})\\)`, 'g');
+/* Whether `src` is the url of an image stored on this server: what the description editor keeps of an <img>. */
+export const isStoredImage = src => typeof src === 'string' && new RegExp(`^${STORED_PATH}$`).test(src);
 const image = (url, alt) => `<a class="md-img" href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${alt}" loading="lazy"></a>`;
 
 /* Inline markup of one line. Code spans and links are set aside as placeholders first, so what is inside them is

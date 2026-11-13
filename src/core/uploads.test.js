@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_IMAGE, imageMarkdown, imagesIn, insertImage, uploadImage } from './uploads.js';
+import { MAX_IMAGE, imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from './uploads.js';
 
 const file = (name, type, size = 10) => ({ name, type, size });
 
@@ -27,6 +27,13 @@ test('imageMarkdown makes an image line whose alt cannot break out of the bracke
   assert.equal(imageMarkdown('a [b]\nc.png', url), '![a b c.png](/files/x.png)');
   assert.equal(imageMarkdown('', url), '![image](/files/x.png)');
   assert.equal(imageMarkdown(undefined, url), '![image](/files/x.png)');
+});
+
+test('imageHtml makes an <img> for the description editor, with the name escaped as its alt', () => {
+  const url = '/files/x.png';
+  assert.equal(imageHtml('shot.png', url), '<img src="/files/x.png" alt="shot.png" loading="lazy">');
+  assert.equal(imageHtml('a "b" <c>\n.png', url), '<img src="/files/x.png" alt="a &quot;b&quot; &lt;c&gt; .png" loading="lazy">');
+  assert.equal(imageHtml('', url), '<img src="/files/x.png" alt="image" loading="lazy">');
 });
 
 test('insertImage puts the image on its own line at the caret', () => {
