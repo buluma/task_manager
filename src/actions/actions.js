@@ -7,7 +7,7 @@ import { adoptPriorities } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, removeComment } from '../core/comments.js';
-import { imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
+import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
@@ -780,28 +780,60 @@ async function attachImages(ta, files) {
     }
   }
 }
+/* The same for the description editor, as an <img>: at the caret while the editor has focus (insertHTML fires the
+   input event, which saves), otherwise at the end. */
+async function attachDescImages(ed, files) {
+  const id = ed.dataset.rte;
+  for (const f of files) {
+    let url;
+    try {
+      url = await uploadImage(f);
+    } catch (err) {
+      toast(err.message, { kind: 'err' });
+      continue;
+    }
+    const t = task(id);
+    if (!t) return;
+    const box = $$('[data-rte]').find(x => x.dataset.rte === id);
+    if (box && document.activeElement === box) {
+      document.execCommand('insertHTML', false, imageHtml(f.name, url));
+      continue;
+    }
+    t.desc = (t.desc || '') + `<p>${imageHtml(f.name, url)}</p>`;
+    t.updated = Date.now();
+    save();
+    render();
+  }
+}
 const draftBox = e => {
   const el = e.target.closest?.('[data-in]');
   return el?.dataset.in === 'draft' ? el : null;
 };
-document.addEventListener('paste', e => {
+/* What a pasted or dropped image goes into, if anything: a comment box or the description editor. */
+const imageTarget = e => {
   const ta = draftBox(e);
-  const files = ta ? imagesIn(e.clipboardData?.files) : [];
+  if (ta) return files => attachImages(ta, files);
+  const ed = e.target.closest?.('[data-rte]');
+  return ed ? files => attachDescImages(ed, files) : null;
+};
+document.addEventListener('paste', e => {
+  const attach = imageTarget(e);
+  const files = attach ? imagesIn(e.clipboardData?.files) : [];
   if (!files.length) return;
   e.preventDefault();
-  attachImages(ta, files);
+  attach(files);
 });
 document.addEventListener('dragover', e => {
-  if (draftBox(e) && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  if (imageTarget(e) && e.dataTransfer?.types.includes('Files')) e.preventDefault();
 });
 document.addEventListener('drop', e => {
-  const ta = draftBox(e);
-  const files = ta ? [...(e.dataTransfer?.files || [])] : [];
+  const attach = imageTarget(e);
+  const files = attach ? [...(e.dataTransfer?.files || [])] : [];
   if (!files.length) return;
   e.preventDefault();
   const images = imagesIn(files);
   if (images.length < files.length) toast('Only png, jpeg, gif or webp images can be attached', { kind: 'err' });
-  attachImages(ta, images);
+  attach(images);
 });
 A.react = el => {
   const c = D().comments.find(x => x.id === el.dataset.id);

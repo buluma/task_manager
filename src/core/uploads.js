@@ -1,6 +1,6 @@
-/* Images pasted or dropped into a comment box: sent to the server's file store (server/files.js) and written into the
-   comment as markdown, which comments render (markdown.js). The server checks the bytes again; these checks only spare
-   an upload it would refuse. */
+/* Images pasted or dropped into a comment box or the description editor: sent to the server's file store
+   (server/files.js) and written into the comment as markdown, which comments render (markdown.js), or into the
+   description as an <img>. The server checks the bytes again; these checks only spare an upload it would refuse. */
 
 export const MAX_IMAGE = 5 * 1024 * 1024;
 const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -9,13 +9,16 @@ const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const imagesIn = files => [...(files || [])].filter(f => TYPES.includes(f.type));
 
 /* `![name](url)`, with brackets and line breaks taken out of the name so it cannot end the alt text early. */
-export function imageMarkdown(name, url) {
-  const alt = String(name || '')
+export const imageMarkdown = (name, url) => `![${altOf(name)}](${url})`;
+const altOf = name =>
+  String(name || '')
     .replace(/[[\]]/g, '')
     .replace(/\s+/g, ' ')
-    .trim();
-  return `![${alt || 'image'}](${url})`;
-}
+    .trim() || 'image';
+
+/* `<img>` for the description editor, which keeps it only for a stored image (drawer.js); the name is its alt. */
+export const imageHtml = (name, url) => `<img src="${attr(url)}" alt="${attr(altOf(name))}" loading="lazy">`;
+const attr = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /* `text` with `img` in place of the selection start..end, on a line of its own; `caret` is just after it. */
 export function insertImage(text, start, end, img) {

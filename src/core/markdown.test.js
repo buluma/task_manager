@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markMentions, markdownToHtml } from './markdown.js';
+import { isStoredImage, markMentions, markdownToHtml } from './markdown.js';
 
 const md = markdownToHtml;
 
@@ -107,11 +107,28 @@ test('images: with images on, a stored /files/ image renders, linked to itself; 
   ])
     assert.doesNotMatch(on(other), /<img/, other);
   assert.equal(on('`![x](' + url + ')`'), `<p><code>![x](${url})</code></p>`, 'code spans stay literal');
-  // without the option (descriptions), image markdown stays text
+  // without the option, image markdown stays text
   assert.equal(md(`![shot.png](${url})`), `<p>![shot.png](${url})</p>`);
 });
 
 test('markMentions leaves an image alt alone', () => {
   const html = md('![@Ada](/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png) @Ada', { images: true });
   assert.equal(markMentions(html, ['Ada']).match(/class="mention"/g).length, 1);
+});
+
+test('isStoredImage accepts only a /files/ url the server stores', () => {
+  const name = 'a'.repeat(64);
+  for (const ext of ['png', 'jpg', 'gif', 'webp']) assert.equal(isStoredImage(`/files/${name}.${ext}`), true, ext);
+  for (const other of [
+    `/files/${name}.svg`,
+    `/files/${name.slice(1)}.png`,
+    `/files/${name}.png?x`,
+    `https://evil.example/files/${name}.png`,
+    `//evil.example/files/${name}.png`,
+    '/files/../state.json',
+    'data:image/png;base64,AAAA',
+    '',
+    null,
+  ])
+    assert.equal(isStoredImage(other), false, String(other));
 });

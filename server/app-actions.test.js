@@ -242,3 +242,48 @@ test("an image pasted or dropped into a comment box is uploaded and put into tha
     page.root = null;
   }
 });
+
+test("an image pasted or dropped into the description editor is uploaded and added to that task's description", async () => {
+  const ed = new El('rte-body', { rte: 't1' });
+  page.root = new El('', {}, [ed]);
+  S.ui.drafts = {};
+  S.data = {
+    ...emptyWorkspace(),
+    tasks: [{ id: 't1', key: 'GR-1', project: 'p1', title: 'x', status: 'todo', desc: '<p>look</p>', subtasks: [], deps: [], labels: [], order: 1 }],
+  };
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (route, init) => {
+    sent.push([route, init.headers['content-type'], init.body.name]);
+    return { ok: true, json: async () => ({ file: { url: `/files/${init.body.name}` } }) };
+  };
+  const fire = (type, e) => {
+    let prevented = false;
+    for (const fn of listeners[type] || []) fn({ target: ed, preventDefault: () => (prevented = true), ...e });
+    return prevented;
+  };
+  const settle = () => new Promise(r => setTimeout(r, 0));
+  try {
+    assert.equal(fire('paste', { clipboardData: { files: [] } }), false, 'pasting text is left to the browser');
+    assert.equal(fire('paste', { clipboardData: { files: [{ name: 'shot.png', type: 'image/png', size: 10 }] } }), true);
+    await settle();
+    // the editor is not focused here, so the image goes at the end
+    assert.equal(S.data.tasks[0].desc, '<p>look</p><p><img src="/files/shot.png" alt="shot.png" loading="lazy"></p>');
+    const dropped = [
+      { name: 'x.svg', type: 'image/svg+xml', size: 10 },
+      { name: 'b.webp', type: 'image/webp', size: 10 },
+    ];
+    assert.equal(fire('dragover', { dataTransfer: { types: ['Files'] } }), true);
+    assert.equal(fire('drop', { dataTransfer: { files: dropped, types: ['Files'] } }), true);
+    await settle();
+    assert.match(S.data.tasks[0].desc, /<p><img src="\/files\/b.webp" alt="b.webp" loading="lazy"><\/p>$/);
+    assert.deepEqual(sent, [
+      ['/api/files', 'image/png', 'shot.png'],
+      ['/api/files', 'image/webp', 'b.webp'],
+    ]);
+    assert.equal(S.ui.drafts.t1, undefined, 'no comment draft is touched');
+  } finally {
+    globalThis.fetch = realFetch;
+    page.root = null;
+  }
+});

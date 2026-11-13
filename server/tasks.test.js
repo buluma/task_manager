@@ -411,6 +411,17 @@ test('descFormat "markdown" renders the description as safe HTML; the default st
   assert.equal((await post({ title: 'x', descFormat: 'markdown' })).status, 400, 'a format without a description');
 });
 
+test('a markdown description shows images stored on the server, and only those', async () => {
+  const url = `/files/${'b'.repeat(64)}.png`;
+  const r = await post({ title: 'img', desc: `see\n\n![shot](${url})\n\n![x](https://evil.example/a.png)`, descFormat: 'markdown' });
+  assert.equal(
+    r.body.task.desc,
+    `<p>see</p><p><a class="md-img" href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="shot" loading="lazy"></a></p><p>!<a href="https://evil.example/a.png" target="_blank" rel="noopener noreferrer">x</a></p>`,
+    'an image from elsewhere stays a link',
+  );
+  assert.equal((await post({ title: 'plain', desc: `![shot](${url})` })).body.task.desc, `<p>![shot](${url})</p>`, 'plain text stays text');
+});
+
 test('the server rolls unfinished tasks from past cycles into the current one, once, without the app', async () => {
   await post({ title: 'finished', status: 'done', cycle: '2026-10-05' });
   await post({ title: 'open', status: 'todo', cycle: '2026-10-05' });

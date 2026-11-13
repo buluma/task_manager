@@ -325,12 +325,14 @@
 .cmt .txt a {
   color: var(--accent);
 }
-/* Images in comments (markdown.js): never wider than the comment, and short enough to scroll past; click for full size. */
+/* Images in comments (markdown.js): never wider than the comment, and short enough to scroll past; click for full size.
+   Descriptions show theirs the same way, though the editor doesn't follow the link. */
 .cmt .txt .md-img {
   display: inline-block;
   max-width: 100%;
 }
-.cmt .txt .md-img img {
+.cmt .txt .md-img img,
+.rte-body img {
   display: block;
   max-width: 100%;
   max-height: 320px;

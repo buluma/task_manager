@@ -58,10 +58,10 @@ function projectOf(data, ref) {
 }
 
 /* Descriptions are stored as small HTML, which the app shows as is. Plain text (the default) is escaped, blank
-   lines start paragraphs and single newlines break lines; "markdown" goes through src/core/markdown.js. */
+   lines start paragraphs and single newlines break lines; "markdown" goes through src/core/markdown.js, images included. */
 function renderDesc(text, format) {
   if (!text.trim()) return '';
-  if (format === 'markdown') return markdownToHtml(text);
+  if (format === 'markdown') return markdownToHtml(text, { images: true });
   return text
     .trim()
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
