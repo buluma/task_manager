@@ -15,6 +15,32 @@ const anchor = (href, inner) => `<a href="${href}" target="_blank" rel="noopener
 // Only what the server stored (server/files.js), so an image never loads from elsewhere; the CSP would refuse it too.
 const STORED_PATH = '\\/files\\/[0-9a-f]{64}\\.(?:png|jpg|gif|webp)';
 const STORED_IMAGE = new RegExp(`!\\[([^\\]]{0,${MAX_LINK_PART_LENGTH}})\\]\\((${STORED_PATH})\\)`, 'g');
+/* The tags the description editor keeps (drawer.js): what its toolbar and the browser's editing make, and everything
+   markdownToHtml makes for a markdown description, so a heading, code block, quote or rule isn't flattened to text. */
+export const RICH_TEXT_TAGS = new Set([
+  'a',
+  'b',
+  'blockquote',
+  'br',
+  'code',
+  'div',
+  'em',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'i',
+  'li',
+  'ol',
+  'p',
+  'pre',
+  's',
+  'strike',
+  'strong',
+  'u',
+  'ul',
+]);
 /* Whether `src` is the url of an image stored on this server: what the description editor keeps of an <img>. */
 export const isStoredImage = src => typeof src === 'string' && new RegExp(`^${STORED_PATH}$`).test(src);
 const image = (url, alt) => `<a class="md-img" href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${alt}" loading="lazy"></a>`;
