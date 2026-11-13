@@ -97,6 +97,18 @@ test('with a token set, uploads and stored images stay open like /api/state, so 
   await cross.arrayBuffer();
 });
 
+test('with a token set, listing or deleting unreferenced images needs it', async () => {
+  await start('s3cret');
+  for (const method of ['GET', 'DELETE']) {
+    const r = await fetch(`${base}/api/files/unreferenced`, { method });
+    assert.equal(r.status, 401, method);
+    await r.arrayBuffer();
+  }
+  const ok = await fetch(`${base}/api/files/unreferenced`, { headers: { authorization: 'Bearer s3cret' } });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { files: [] });
+});
+
 test('without a token the API stays open, as before', async () => {
   await start(undefined);
   assert.equal((await call('GET', '/api/tasks')).status, 200);

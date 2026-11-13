@@ -10,6 +10,9 @@ import { ApiError, rand } from './tasks.js';
 export const MAX_FILE = 5 * 1024 * 1024;
 export const FILE_TYPES = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 export const FILE_NAME = /^[0-9a-f]{64}\.(?:png|jpg|gif|webp)$/;
+/* How long an image nothing points to is kept: one pasted into a comment draft, which lives only in the browser,
+   points nowhere until the comment is posted. */
+export const FILE_GRACE_MS = 7 * 86400e3;
 
 const starts = (buf, bytes, at = 0) => buf.length >= at + bytes.length && buf.subarray(at, at + bytes.length).equals(Buffer.from(bytes));
 
@@ -23,13 +26,18 @@ export function imageType(buf) {
 }
 
 /* Writes an image into `dir` and returns its name. A temp file renamed into place means a reader never sees half
-   an image; a name already there is the same bytes, so it is left alone. */
+   an image; a name already there is the same bytes, so it is left alone, only made new again: whoever uploaded it
+   is about to point to it, so it must not look like an old orphan to unreferencedFiles. */
 export function storeFile(dir, buf) {
   const ext = imageType(buf);
   if (!ext) throw new ApiError(415, 'only png, jpeg, gif or webp images can be uploaded');
   const name = `${crypto.createHash('sha256').update(buf).digest('hex')}.${ext}`;
   const file = path.join(dir, name);
-  if (fs.existsSync(file)) return name;
+  if (fs.existsSync(file)) {
+    const t = new Date();
+    fs.utimesSync(file, t, t);
+    return name;
+  }
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${rand()}.tmp`;
   try {
@@ -39,4 +47,25 @@ export function storeFile(dir, buf) {
     fs.rmSync(tmp, { force: true });
   }
   return name;
+}
+
+/* The stored images in `dir` that none of `texts` mentions as /files/NAME and that were last written more than
+   `graceMs` before `now`, oldest first, as { name, size, modified }. The texts are whatever could point to an image:
+   the state and its backups, searched whole, so a field added later is covered too. */
+export function unreferencedFiles(dir, texts, { now = Date.now(), graceMs = FILE_GRACE_MS } = {}) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  }
+  return names
+    .filter(name => FILE_NAME.test(name))
+    .map(name => {
+      const st = fs.statSync(path.join(dir, name));
+      return { name, size: st.size, modified: new Date(st.mtimeMs).toISOString() };
+    })
+    .filter(f => now - Date.parse(f.modified) > graceMs && !texts.some(t => t.includes(`/files/${f.name}`)))
+    .sort((a, b) => a.modified.localeCompare(b.modified) || a.name.localeCompare(b.name));
 }

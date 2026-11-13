@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadRepoEnv } from '../server/env.js';
+import { localIso } from '../server/tasks.js';
 
 loadRepoEnv();
 
@@ -34,6 +35,7 @@ const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http
   pr link KEY URL                record a GitHub PR on a task (a comment; linking twice is a no-op)
   attach KEY FILE [TEXT]         upload a png, jpeg, gif or webp image (at most 5 MB) and comment it on the task, under TEXT
   file get URL [-o PATH]         download an attached image (/files/... from a comment) to PATH, default its name here
+  file prune [--apply]           list uploaded images nothing points to (older than 7 days, in no backup); --apply deletes them
   projects [--archived] [--workspace personal|work]
   project show KEY
   project add NAME [--key KEY] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE] [--lead MEMBER] [--repo OWNER/NAME] [--workspace personal|work]
@@ -70,6 +72,7 @@ const OPTIONS = {
   archived: { type: 'boolean' },
   pr: { type: 'string' },
   purge: { type: 'boolean' },
+  apply: { type: 'boolean' },
   markdown: { type: 'boolean' },
   title: { type: 'string' },
   due: { type: 'string' },
@@ -363,7 +366,15 @@ async function main(argv) {
       return out({ comment, file: stored }, `attached ${path.basename(file)} to ${taskKey.toUpperCase()}  ${stored.url}`);
     }
     case 'file': {
-      if (rest[0] !== 'get' || rest.length !== 2) throw new CliError(`file needs: get URL [-o PATH]\n\n${HELP}`);
+      if (rest[0] === 'prune' && rest.length === 1) {
+        const { files } = await api(v.apply ? 'DELETE' : 'GET', '/api/files/unreferenced');
+        const kb = n => `${Math.max(1, Math.round(n / 1024))} KB`;
+        const total = `${files.length} unreferenced image${files.length === 1 ? '' : 's'} (${kb(files.reduce((n, f) => n + f.size, 0))})`;
+        if (!files.length) return out(files, 'no unreferenced images');
+        const lines = files.map(f => `${f.name}  ${kb(f.size)}  last written ${localIso(new Date(f.modified))}`);
+        return out(files, [...lines, v.apply ? `deleted ${total}` : `${total}; run with --apply to delete`].join('\n'));
+      }
+      if (rest[0] !== 'get' || rest.length !== 2) throw new CliError(`file needs: get URL [-o PATH] | prune [--apply]\n\n${HELP}`);
       const name = rest[1].match(FILE_REF)?.[1];
       if (!name) throw new CliError(`not a gr8r file: ${rest[1]} (expected /files/<sha256>.<png|jpg|gif|webp>)`);
       // Always from this server: the name is all that is taken from a full URL.
