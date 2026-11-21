@@ -2,6 +2,7 @@
    Dependencies are stored as task ids (as the app does) and spoken as task keys on the API. */
 import { addSub, removeSub, renameSub, setSubDone } from '../src/core/subtasks.js';
 import { changeTask } from '../src/core/tasks.js';
+import { depCycle } from '../src/core/deps.js';
 import { ApiError, bad, changeCtx, findTask } from './tasks.js';
 
 const MAX_TITLE = 500;
@@ -63,6 +64,11 @@ export function addDep(data, key, input, now) {
   const other = findTask(data, on);
   if (other.id === t.id) throw bad('a task cannot depend on itself');
   if ((t.deps || []).includes(other.id)) throw bad(`${t.key} already depends on ${other.key}`);
+  const cycle = depCycle(data, t, other.id);
+  if (cycle) {
+    const chain = cycle.map(id => data.tasks.find(x => x.id === id).key).join(' → ');
+    throw bad(`${t.key} cannot wait for ${other.key}: ${other.key} already waits for ${t.key} (${chain})`);
+  }
   changeTask(data, t, { deps: [...(t.deps || []), other.id] }, changeCtx(data, now));
   return depView(data, t);
 }

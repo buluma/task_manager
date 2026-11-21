@@ -379,10 +379,13 @@ peopleCase(
 /* Dependencies: the dependency picker (updateTask with a new deps list) against the dependency routes. GR-2 starts
    out waiting for GR-1. */
 const depCase = (name, ...rest) => handlerCase(`dependency parity: ${name}`, ...rest);
+/* GR-1 waiting for GR-2 would close a cycle while GR-2 waits for GR-1, which the API refuses, so that link goes
+   first. */
 depCase(
   'adding',
   () => app.updateTask('t1', { deps: ['t2'] }),
   d => addDep(d, 'GR-1', { on: 'GR-2' }, NOW),
+  d => (d.tasks.find(t => t.id === 't2').deps = []),
 );
 depCase(
   'removing',

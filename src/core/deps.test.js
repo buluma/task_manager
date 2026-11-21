@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { depCandidates } from './deps.js';
+import { depCandidates, depCycle } from './deps.js';
 
 const projects = [
   { id: 'pA', workspace: 'personal' },
@@ -32,4 +32,26 @@ test('keeps a dependency it already has from another workspace, so it can still 
 test('a task in a Work project is offered Work tasks only', () => {
   const tasks = [tk('w1', 'pW'), tk('a1', 'pA'), tk('w2', 'pW')];
   assert.deepEqual(ids(depCandidates({ projects, tasks }, tasks[0], all)), ['w2']);
+});
+
+test('depCycle finds the chain that adding a dependency would close, or null', () => {
+  // a waits for b, b waits for c
+  const tasks = [tk('a', 'pA', { deps: ['b'] }), tk('b', 'pA', { deps: ['c'] }), tk('c', 'pA'), tk('d', 'pA')];
+  const data = { projects, tasks };
+  assert.deepEqual(depCycle(data, tasks[2], 'a'), ['a', 'b', 'c'], 'c waiting for a closes a → b → c');
+  assert.deepEqual(depCycle(data, tasks[1], 'a'), ['a', 'b'], 'the direct case');
+  assert.equal(depCycle(data, tasks[0], 'c'), null, 'a waiting for c too is fine');
+  assert.equal(depCycle(data, tasks[3], 'a'), null);
+  assert.equal(depCycle(data, tasks[2], 'gone'), null, 'a missing task has no dependencies');
+});
+
+test('depCycle stops on cycles already in the data', () => {
+  const tasks = [tk('a', 'pA', { deps: ['b'] }), tk('b', 'pA', { deps: ['a'] }), tk('c', 'pA')];
+  assert.equal(depCycle({ projects, tasks }, tasks[2], 'a'), null);
+});
+
+test('the picker leaves out tasks that would close a cycle, but keeps ones it already depends on', () => {
+  const tasks = [tk('a', 'pA', { deps: ['b'] }), tk('b', 'pA', { deps: ['c'] }), tk('c', 'pA'), tk('d', 'pA')];
+  assert.deepEqual(ids(depCandidates({ projects, tasks }, tasks[2], all)), ['d']);
+  assert.deepEqual(ids(depCandidates({ projects, tasks }, tasks[0], all)), ['b', 'c', 'd']);
 });

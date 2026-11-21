@@ -123,6 +123,21 @@ test('dependencies reject self, duplicates, unknown tasks and bad bodies', async
   assert.equal(stored().rev, rev);
 });
 
+test('dependencies refuse a cycle and name the chain', async () => {
+  await tasks(3);
+  await call('POST', '/api/tasks/GR-1/deps', { on: 'GR-2' });
+  await call('POST', '/api/tasks/GR-2/deps', { on: 'GR-3' });
+  const rev = stored().rev;
+  const direct = await call('POST', '/api/tasks/GR-2/deps', { on: 'GR-1' });
+  assert.equal(direct.status, 400);
+  assert.equal(direct.body.error, 'GR-2 cannot wait for GR-1: GR-1 already waits for GR-2 (GR-1 → GR-2)');
+  const chain = await call('POST', '/api/tasks/GR-3/deps', { on: 'GR-1' });
+  assert.equal(chain.status, 400);
+  assert.equal(chain.body.error, 'GR-3 cannot wait for GR-1: GR-1 already waits for GR-3 (GR-1 → GR-2 → GR-3)');
+  assert.equal(stored().rev, rev, 'nothing written');
+  assert.equal((await call('POST', '/api/tasks/GR-3/deps', { on: 'GR-3' })).status, 400, 'itself is still its own error');
+});
+
 test('unsupported methods are 405', async () => {
   await tasks(1);
   assert.equal((await call('PUT', '/api/tasks/GR-1/subtasks', {})).status, 405);
