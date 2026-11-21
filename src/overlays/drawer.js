@@ -7,7 +7,8 @@ import { RICH_TEXT_TAGS, isStoredImage } from '../core/markdown.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { DRAWER_MIN, drawerWidth } from '../core/drawer.js';
 import { prLookOf } from '../ui/pr-state.js';
-import { D, S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
+import { D, S, canSee, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
+import { blocking } from '../core/deps.js';
 import { av, fmtComment, lbl, progBar } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 import { cellAssignee, cellDue, cellPrio, cellProject, cellStatus } from '../components/task-list.js';
@@ -102,6 +103,8 @@ export function drawerHtml(t) {
   const sd = t.subtasks.filter(s => s.done).length;
   const acts = D().activity.filter(a => a.task === t.id);
   const tab = u.drawerTab;
+  /* What waits for this task, read-only: the link lives on the waiting task's Blocked by. */
+  const blocks = blocking(D(), t).filter(x => canSee(proj(x.project)));
   const prop = (icon, label, val) => `<dt>${ic(icon, 14)}${label}</dt><dd>${val}</dd>`;
   const ment =
     u.mention && u.mention.tid === t.id
@@ -145,6 +148,7 @@ export function drawerHtml(t) {
         ${prop('repeat', 'Repeat', `<button class="pillbtn ${t.recur ? '' : 'empty'}" data-a="pop" data-pop="recur" data-id="${t.id}">${ic('repeat', 13)}${t.recur || 'Does not repeat'}</button>`)}
         ${prop('timer', 'Estimate', `<button class="pillbtn ${t.estimate ? '' : 'empty'}" data-a="pop" data-pop="estimate" data-id="${t.id}">${ic('timer', 13)}${t.estimate ? esc(t.estimate) : 'Add estimate'}</button>`)}
         ${prop('git-branch', 'Blocked by', `<button class="pillbtn ${t.deps.length ? '' : 'empty'}" data-a="pop" data-pop="deps" data-id="${t.id}" style="height:auto;min-height:26px;flex-wrap:wrap">${t.deps.length ? t.deps.map(d => (task(d) ? `<span class="depchip mono" style="font-size:11px;padding:1px 5px;border-radius:4px;background:var(--surface-3)">${task(d).key}</span><span class="trunc" style="max-width:160px">${esc(task(d).title)}</span>` : '')).join('') : ic('git-branch', 13) + 'None'}</button>`)}
+        ${blocks.length ? prop('git-merge', 'Blocking', `<span class="row" style="gap:4px;flex-wrap:wrap">${blocks.map(x => `<button class="pillbtn" data-a="openTask" data-id="${x.id}" title="Open ${x.key}" style="height:auto;min-height:26px"><span class="depchip mono" style="font-size:11px;padding:1px 5px;border-radius:4px;background:var(--surface-3)">${x.key}</span><span class="trunc" style="max-width:160px">${esc(x.title)}</span></button>`).join('')}</span>`) : ''}
       </dl>
 
       <div class="dsec"><div class="dsec-h"><h3 id="d-desc-l">Description</h3><div class="rte-tb" role="toolbar" aria-label="Formatting" aria-controls="d-desc">

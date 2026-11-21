@@ -27,7 +27,7 @@ const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http
   rm KEY              archive            restore KEY    bring an archived task back
   rm KEY --purge      delete an archived task for good
   subtask add KEY TITLE        subtask done|reopen|rm KEY SUBTASK_ID
-  deps KEY                     dep add|rm KEY OTHER_KEY   (KEY waits for OTHER_KEY)
+  deps KEY                     dep add|rm KEY OTHER_KEY   (KEY waits for OTHER_KEY; deps also lists what KEY blocks)
   comments KEY
   comment KEY TEXT [--at DATE]   add a comment (--at backdates it)
   comment edit KEY COMMENT_ID TEXT   replace a comment's text (keeps its author and date)
@@ -292,8 +292,11 @@ async function main(argv) {
       return out(subtask, `${sub === 'rm' ? 'removed' : sub === 'done' ? 'completed' : 'reopened'} subtask ${subtask.id}  ${subtask.title}`);
     }
     case 'deps': {
-      const { deps } = await api('GET', `/api/tasks/${key()}/deps`);
-      return out(deps, deps.length ? deps.map(d => `${d.key.padEnd(8)} ${d.status.padEnd(9)} ${d.title}`).join('\n') : 'no dependencies');
+      const { deps, blocking = [] } = await api('GET', `/api/tasks/${key()}/deps`);
+      const rows = list => list.map(d => `  ${d.key.padEnd(8)} ${d.status.padEnd(9)} ${d.title}`).join('\n');
+      const text = [deps.length && `waits for\n${rows(deps)}`, blocking.length && `blocks\n${rows(blocking)}`].filter(Boolean).join('\n\n');
+      // --json keeps printing the dependency list alone, as it did before `blocks` existed.
+      return out(deps, text || 'no dependencies');
     }
     case 'dep': {
       const [sub, taskKey, otherKey] = rest;

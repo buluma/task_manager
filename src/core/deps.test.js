@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { depCandidates, depCycle } from './deps.js';
+import { blocking, depCandidates, depCycle } from './deps.js';
 
 const projects = [
   { id: 'pA', workspace: 'personal' },
@@ -54,4 +54,17 @@ test('the picker leaves out tasks that would close a cycle, but keeps ones it al
   const tasks = [tk('a', 'pA', { deps: ['b'] }), tk('b', 'pA', { deps: ['c'] }), tk('c', 'pA'), tk('d', 'pA')];
   assert.deepEqual(ids(depCandidates({ projects, tasks }, tasks[2], all)), ['d']);
   assert.deepEqual(ids(depCandidates({ projects, tasks }, tasks[0], all)), ['b', 'c', 'd']);
+});
+
+test('blocking lists the open and closed tasks waiting for a task, wherever they are, but not archived ones', () => {
+  const tasks = [
+    tk('a', 'pA'),
+    tk('w', 'pW', { deps: ['a'] }),
+    tk('b', 'pB', { deps: ['c', 'a'] }),
+    tk('x', 'pA', { deps: ['a'], archived: true }),
+    tk('c', 'pA'),
+  ];
+  assert.deepEqual(ids(blocking({ projects, tasks }, tasks[0])), ['w', 'b']);
+  assert.deepEqual(ids(blocking({ projects, tasks }, tasks[4])), ['b']);
+  assert.deepEqual(ids(blocking({ projects, tasks }, tasks[1])), []);
 });

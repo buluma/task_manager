@@ -99,6 +99,11 @@ test("dependencies: add by key, list with keys, remove, and the app's purge keep
       ['GR-3', 'task 3', 'backlog'],
     ],
   );
+  assert.deepEqual(
+    (await call('GET', '/api/tasks/GR-2/deps')).body,
+    { deps: [], blocking: [{ key: 'GR-1', title: 'task 1', status: 'backlog' }] },
+    'GR-2 knows GR-1 waits for it',
+  );
   assert.equal(stored().state.data.activity[0].verb, 'updated dependencies of');
   const stateDeps = stored().state.data.tasks[0].deps;
   assert.equal(stateDeps.length, 2, 'stored as task ids, like the app');

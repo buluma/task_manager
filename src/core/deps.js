@@ -33,3 +33,7 @@ export function depCandidates(data, t, canSee) {
   const list = data.tasks.filter(offered);
   return [...list.filter(x => x.project === t.project), ...list.filter(x => x.project !== t.project)];
 }
+
+/* The tasks waiting for `t` (the other side of their "Blocked by"), in any project, archived ones left out.
+   Dependencies are only stored on the waiting task, so this is worked out from the data. */
+export const blocking = (data, t) => data.tasks.filter(x => !x.archived && (x.deps || []).includes(t.id));
