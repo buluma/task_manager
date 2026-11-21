@@ -10,16 +10,16 @@ Gr8r Studio is a personal task manager. One server holds the whole workspace; th
 ## Where things are
 
 - Repo: `/Users/shadowwalker/Documents/GitHub/task_manager` (Node, no runtime dependencies). `docs/api.md` there lists every route and `docs/cli.md` every command. This skill lives in that repo as `skills/gr8r/SKILL.md`; the copies under `~/.claude`, `~/.agents` and `~/.codex` are symlinks to it, so edit it there, through a PR.
-- Server: `http://100.100.245.3:8787` (what the CLI uses), and `https://shadownet-m1.tailb95e.ts.net:8443` for browsers (`tailscale serve` in front of 127.0.0.1:8787; HTTPS is what makes Copy link and other secure-page features work). Tailnet only. Tailscale must be up. It runs under launchd as `com.buluma.gr8r-server`, from that repo checkout.
-- Data: `~/.gr8r/state.json` (one JSON file, revision-numbered). Never edit it by hand while the server runs; go through the API or CLI.
+- Server: on **heimdal** (Raspberry Pi 5, tailnet name `shadownet`; `ssh heimdal-ts`) since 2026-11-21. `http://100.110.136.4:8787` is what the CLI uses, and `https://shadownet.tailb95e.ts.net:34449` is for browsers (`tailscale serve` in front of 127.0.0.1:8787; HTTPS is what makes Copy link and other secure-page features work). Tailnet only. Tailscale must be up. It runs as the systemd user unit `gr8r-server` from heimdal's checkout `~/Documents/GitHub/task_manager`. The Mac repo above is for development; its own server job is disabled and it keeps an hourly fallback copy of the data in its `~/.gr8r`.
+- Data: `~/.gr8r/state.json` on heimdal (one JSON file, revision-numbered). Never edit it by hand while the server runs; go through the API or CLI.
 - Config: the repo's gitignored `.env` holds `GR8R_TOKEN` and `GR8R_URL`. The CLI and server load it themselves, so `gr8r ...` works from any directory with nothing exported. **Never print, log, paste or commit the token.** Use `grep '^GR8R_TOKEN=' .env | cut -d= -f2-` into a variable if you need it for curl, and never echo it.
 - CLI: `gr8r` (npm-linked from the repo's `bin/gr8r.js`). `gr8r help` prints the full usage.
-- Backups: a launchd job (`com.buluma.gr8r-backup`, script `~/.gr8r/backup.sh`) snapshots `state.json` and `pr-seen.json` (the GitHub sync's record) daily at 03:30 into `~/.gr8r/backups/` (keeps 14 of each) and pushes them to a private backup repo.
+- Backups: on heimdal, the systemd timer `gr8r-backup.timer` (script `~/.gr8r/backup.sh`) snapshots `state.json` and `pr-seen.json` (the GitHub sync's record) daily at 03:30 into `~/.gr8r/backups/` (keeps 14 of each) and pushes them to a private backup repo.
 
 ## Ground rules
 
 1. **Look before you write.** `gr8r list`, `gr8r show KEY`, `gr8r projects`, `gr8r priorities` first. Keys are `PROJECT-N` (`GR-12`, `PP-3`); lookups are case-insensitive.
-2. **Back up before bulk or destructive work.** `launchctl kickstart gui/$(id -u)/com.buluma.gr8r-backup`, then check that `tail -2 ~/.gr8r/backup.log` shows a `backed up to` line from just now (the last line is usually `pushed off-site`; failures go to `~/.gr8r/backup.err.log`). For one-off bulk jobs write a script with a dry run by default and `--apply` to write, test it against a throwaway server on a copy of `~/.gr8r/state.json` (`GR8R_PORT=8799 GR8R_DATA=<copy> GR8R_TOKEN=<test> GR8R_ENV_FILE= node server/index.js`), then run it live.
+2. **Back up before bulk or destructive work.** `ssh heimdal-ts 'systemctl --user start gr8r-backup; tail -2 ~/.gr8r/backup.log'`, then check that it shows a `backed up to` line from just now (the last line is usually `pushed off-site`; failures go to `~/.gr8r/backup.err.log` there). For one-off bulk jobs write a script with a dry run by default and `--apply` to write, test it against a throwaway server on a copy of the state (the Mac's hourly fallback `~/.gr8r/state.json` will do) (`GR8R_PORT=8799 GR8R_DATA=<copy> GR8R_TOKEN=<test> GR8R_ENV_FILE= node server/index.js`), then run it live.
 3. **Archive is the default delete.** `gr8r rm KEY` archives and `gr8r restore KEY` brings it back. `--purge` is permanent and only works on something already archived. Ask the user before any purge.
 4. **Moving a task to another project changes its key** (`GR-6` becomes `PP-1`); the old key stops working. Tell the user.
 5. **Verify after every write** with `gr8r show KEY` or `gr8r list`, and report what actually changed, not what you intended.
@@ -95,7 +95,7 @@ Add `--json` to any command for machine-readable output. Values:
 
 ## HTTP API, when the CLI is not enough
 
-Base `http://100.100.245.3:8787`, header `Authorization: Bearer <token>` on every `/api/` route except `/api/rev`, `/api/state`, `/api/prs` and `POST /api/files`. Add `X-Gr8r-Agent: <name or id>` to a write to attribute it to a registered agent. `/api/rev` and `/api/state` are open to the tailnet. Writes need `content-type: application/json`. The repo's `docs/api.md` lists every route; the main ones:
+Base `http://100.110.136.4:8787`, header `Authorization: Bearer <token>` on every `/api/` route except `/api/rev`, `/api/state`, `/api/prs` and `POST /api/files`. Add `X-Gr8r-Agent: <name or id>` to a write to attribute it to a registered agent. `/api/rev` and `/api/state` are open to the tailnet. Writes need `content-type: application/json`. The repo's `docs/api.md` lists every route; the main ones:
 
 ```
 GET/POST   /api/tasks            GET/PATCH/DELETE /api/tasks/KEY   (DELETE ?purge=1; PATCH archived: false restores)
@@ -119,12 +119,12 @@ Errors come back as `{ "error": "..." }` with a 400, 404, 409 or 401 status. A 4
 
 ## Troubleshooting
 
-- `cannot reach http://...` : Tailscale is off, or the server is down. `tailscale status`, then `launchctl print gui/$(id -u)/com.buluma.gr8r-server | head`.
+- `cannot reach http://...` : Tailscale is off, or the server is down. `tailscale status`, then `ssh heimdal-ts 'systemctl --user status gr8r-server'`.
 - `unauthorized` / 401: the token is missing or wrong. The CLI reads the repo `.env`; check `GR8R_TOKEN` is set there and that no stale `GR8R_TOKEN` is exported in the shell (a shell value wins over the file).
-- Restart: `launchctl kickstart -k gui/$(id -u)/com.buluma.gr8r-server`. After changing app code run `bun run build` in the repo first. Logs: `~/.gr8r/server.log` and `server.err.log`.
+- Restart: `ssh heimdal-ts 'systemctl --user restart gr8r-server'`. After changing app code, `git pull` and `bun run build` in heimdal's checkout first (see the deploy line in the repo's CLAUDE.md). Logs: `~/.gr8r/server.log` and `server.err.log` on heimdal.
 - The browser app merges CLI and API writes into an open tab on its next save; it only asks to reload ("changed on another device") when the server keeps changing under it. A reload fixes it.
 - A request that hangs is cut off by the CLI after 10 s (`GR8R_TIMEOUT_MS` to change).
 
 ## Working on the project itself
 
-`cd /Users/shadowwalker/Documents/GitHub/task_manager`; `bun run test` (`bun test --isolate`), `bun run test:node` (the same tests under `node --test`; the server and CLI still run on Node), `bun run lint`, `bun run format:check`, `bun run build`. CI runs the same on every PR. Tests come first for behaviour changes. The live server runs from this checkout and serves `dist/` straight from disk, so `bun run build` on a feature branch changes the live app immediately, before any merge or restart; the server's own code only changes on restart. Check which branch is checked out before building or restarting. Flow used so far: branch, PR to `buluma/task_manager`, wait for CI, merge only when asked, `git pull` on `main`, `bun run build`, restart, then delete the branch.
+`cd /Users/shadowwalker/Documents/GitHub/task_manager`; `bun run test` (`bun test --isolate`), `bun run test:node` (the same tests under `node --test`; the server and CLI still run on Node), `bun run lint`, `bun run format:check`, `bun run build`. CI runs the same on every PR. Tests come first for behaviour changes. The live server runs from heimdal's own checkout and serves `dist/` straight from disk, so building there changes the live app immediately; building on the Mac does not. The server's own code only changes on restart. Flow used so far: branch, PR to `buluma/task_manager`, wait for CI, merge only when asked, then on heimdal `git pull` on `main`, `bun run build`, restart, and delete the branch.
