@@ -51,7 +51,7 @@ test('POST creates a backlog task with defaults, the next key, and persists with
   const t = r.body.task;
   assert.equal(t.key, 'GR-1');
   assert.equal(t.title, 'buy milk');
-  assert.deepEqual([t.status, t.priority, t.assignee, t.project, t.cycle], ['backlog', 'none', 'm1', 'p1', null]);
+  assert.deepEqual([t.status, t.priority, t.assignee, t.project, t.cycle], ['backlog', 'none', 'm1', 'p1', CUR]);
   assert.deepEqual([t.labels, t.subtasks, t.deps], [[], [], []]);
   assert.deepEqual([t.start, t.due], [null, null], 'a backlog task is not scheduled');
   assert.ok(t.id && t.created && t.updated && t.order === 1);
@@ -120,7 +120,7 @@ test('POST before the app has ever saved is a 409 with a hint', async () => {
 
 test('GET lists tasks with filters and hides archived ones', async () => {
   await post({ title: 'alpha', status: 'todo', cycle: 'current' });
-  await post({ title: 'beta', priority: 'high', project: 'web' });
+  await post({ title: 'beta', priority: 'high', project: 'web', cycle: null });
   await post({ title: 'gamma', status: 'done', cycle: 'current' });
   const titles = async q => (await call('GET', '/api/tasks' + q)).body.tasks.map(t => t.title);
   assert.deepEqual(await titles(''), ['alpha', 'beta', 'gamma']);

@@ -20,6 +20,7 @@ import {
   WS_KEY,
   allTasks,
   canSee,
+  currentCycle,
   commentsOf,
   isOpen,
   logAct,
@@ -52,7 +53,7 @@ export const asMe = () => ({ by: D().me, now: Date.now(), newId: uid });
 /* ---------- task mutations: the changes themselves are in core/tasks.js, shared with the server ---------- */
 export { nextKey };
 export function createTask(f) {
-  const t = addTask(D(), proj(f.project) || visibleProjects().find(canSee), f, asMe());
+  const t = addTask(D(), proj(f.project) || visibleProjects().find(canSee), { cycle: currentCycle(), ...f }, asMe());
   fxSet({ added: t.id });
   return t;
 }

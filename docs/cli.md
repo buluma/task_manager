@@ -48,7 +48,7 @@ Accepted values:
 - **Status:** `backlog`, `todo`, `progress`, `review`, `done`, `cancelled`. Done and cancelled are the two closed states: neither counts as open or overdue, and cancelled tasks are left out of project progress.
 - **Priority:** the ids from `gr8r priorities` (by default `urgent`, `high`, `medium`, `low`, `none`; the scale is editable).
 - **Dates:** `YYYY-MM-DD`. `none` clears `--due`, `--start`, `--cycle`, `--estimate`, `--completed` and `--recur`, and `--label none` clears the labels.
-- **Cycle:** `current` is this week's cycle (the week starts on the day set in the app's preferences).
+- **Cycle:** New tasks default to the current week's cycle. `current` is this week's cycle (the week starts on the day set in the app's preferences); `none` leaves a task outside a cycle.
 - **Recur:** `Daily`, `Weekly`, `"Every 2 weeks"` or `Monthly`.
 - **Completed:** `--completed DATE` sets a completion date and only works on done tasks. `gr8r done` stamps now.
 
