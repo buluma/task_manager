@@ -3,6 +3,7 @@ import { $, MOD, MONL, TODAY, WD, addD, dOff, diffD, esc, fmtDate, iso, parse } 
 import { ic } from '../core/icons.js';
 import { PRIOS, PSTAT, STATUSES, labelOptions, sameLabel } from '../core/constants.js';
 import { RECUR_DAYS } from '../core/recur.js';
+import { depCandidates } from '../core/deps.js';
 import { D, S, allTasks, canSee, eventsHere, me, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
 import { WORKSPACES } from '../core/workspaces.js';
 import { av, avStack, prIcon, stIcon } from '../ui/helpers.js';
@@ -172,7 +173,7 @@ export function popHtml(p) {
       );
       break;
     case 'deps': {
-      const cands = D().tasks.filter(x => x.project === t.project && x.id !== t.id && !x.archived);
+      const cands = depCandidates(D(), t, canSee);
       inner = popList(
         cands.map(x => ({ id: x.id, name: `${x.key}  ${x.title}`, html: stIcon(x.status), on: t.deps.includes(x.id), act: 'popToggleDep' })),
         { search: 'Blocked by…' },
