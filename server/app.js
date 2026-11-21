@@ -431,7 +431,7 @@ export function createApp({
     }
     if (what === 'tasks' && parts[2] === 'deps' && parts.length === 3) {
       allow('GET', 'POST');
-      if (method === 'GET') return json(res, 200, { deps: listDeps(needState().data, key) });
+      if (method === 'GET') return json(res, 200, listDeps(needState().data, key));
       const body = await readJson(req, 'dependency');
       return json(res, 201, { deps: mutate((d, p, today, t) => addDep(d, key, body, t)) });
     }

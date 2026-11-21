@@ -338,7 +338,13 @@ test('subtask add, done, reopen, rm and dep add, deps, dep rm work from the shel
   assert.doesNotMatch((await run(['show', 'GR-1'])).stdout, /write tests/);
 
   assert.equal((await run(['dep', 'add', 'GR-1', 'GR-2'])).code, 0);
-  assert.match((await run(['deps', 'GR-1'])).stdout, /GR-2\s+backlog\s+blocker/);
+  assert.match((await run(['deps', 'GR-1'])).stdout, /waits for\n\s+GR-2\s+backlog\s+blocker/);
+  assert.match((await run(['deps', 'GR-2'])).stdout, /blocks\n\s+GR-1\s+backlog\s+parent/);
+  assert.deepEqual(
+    JSON.parse((await run(['deps', 'GR-1', '--json'])).stdout).map(d => d.key),
+    ['GR-2'],
+    '--json still prints the dependency list',
+  );
   const self = await run(['dep', 'add', 'GR-1', 'GR-1']);
   assert.notEqual(self.code, 0);
   assert.equal((await run(['dep', 'rm', 'GR-1', 'GR-2'])).code, 0);

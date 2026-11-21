@@ -2,7 +2,7 @@
    Dependencies are stored as task ids (as the app does) and spoken as task keys on the API. */
 import { addSub, removeSub, renameSub, setSubDone } from '../src/core/subtasks.js';
 import { changeTask } from '../src/core/tasks.js';
-import { depCycle } from '../src/core/deps.js';
+import { blocking, depCycle } from '../src/core/deps.js';
 import { ApiError, bad, changeCtx, findTask } from './tasks.js';
 
 const MAX_TITLE = 500;
@@ -49,13 +49,18 @@ export function deleteSubtask(data, key, sid, now) {
   return s;
 }
 
+const brief = x => ({ key: x.key, title: x.title, status: x.status });
 const depView = (data, t) =>
   (t.deps || [])
     .map(id => data.tasks.find(x => x.id === id))
     .filter(Boolean)
-    .map(x => ({ key: x.key, title: x.title, status: x.status }));
+    .map(brief);
 
-export const listDeps = (data, key) => depView(data, findTask(data, key));
+/* What the task waits for, and what waits for it. */
+export const listDeps = (data, key) => {
+  const t = findTask(data, key);
+  return { deps: depView(data, t), blocking: blocking(data, t).map(brief) };
+};
 
 export function addDep(data, key, input, now) {
   const { on } = strictBody(input, ['on']);
