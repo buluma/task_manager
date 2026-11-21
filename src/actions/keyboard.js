@@ -6,6 +6,8 @@ import { go, render } from '../shell/render.js';
 import { closeModal } from '../overlays/modals.js';
 import { closePop } from '../overlays/popovers.js';
 import { A, KEY } from './actions.js';
+import { setDrawerW } from './drag-drop.js';
+import { DRAWER_STEP } from '../core/drawer.js';
 
 export let gPending = 0;
 document.addEventListener('keydown', e => {
@@ -46,6 +48,12 @@ document.addEventListener('keydown', e => {
         }
       }
     }
+  }
+  // The drawer's resize edge, focused: Left widens the panel, Right narrows it.
+  if (t.dataset?.drawerRsz != null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    setDrawerW(t, +t.getAttribute('aria-valuenow') + (e.key === 'ArrowLeft' ? DRAWER_STEP : -DRAWER_STEP), true);
+    return;
   }
   // Arrow keys move through open menus and pickers.
   if (S.ui.pop && !pl && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End')) {

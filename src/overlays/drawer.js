@@ -5,6 +5,7 @@ import { MOD, TODAY, ago, diffD, esc, fmtDate, parse, relDate } from '../core/ut
 import { ic } from '../core/icons.js';
 import { RICH_TEXT_TAGS, isStoredImage } from '../core/markdown.js';
 import { prLinkOf } from '../core/pr-links.js';
+import { DRAWER_MIN, drawerWidth } from '../core/drawer.js';
 import { prLookOf } from '../ui/pr-state.js';
 import { D, S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js';
 import { av, fmtComment, lbl, progBar } from '../ui/helpers.js';
@@ -111,7 +112,10 @@ export function drawerHtml(t) {
           .slice(0, 5)
       : [];
   const sub = u.subOpen && u.subOpen.tid === t.id ? t.subtasks.find(s => s.id === u.subOpen.sid) : null;
-  return `<aside class="drawer ${u.drawerFull ? 'full' : ''} ${u.fx.drawer ? 'enter' : ''} ${u.fx.tabs ? 'fx-tabs' : ''}" role="dialog" aria-modal="${u.drawerFull}" aria-labelledby="d-h" tabindex="-1">
+  // The side panel's width is dragged from its left edge (drag-drop.js) or nudged with the arrow keys (keyboard.js).
+  const w = drawerWidth(S.prefs.drawerW, innerWidth);
+  return `<aside class="drawer ${u.drawerFull ? 'full' : ''} ${u.fx.drawer ? 'enter' : ''} ${u.fx.tabs ? 'fx-tabs' : ''}" role="dialog" aria-modal="${u.drawerFull}" aria-labelledby="d-h" tabindex="-1"${u.drawerFull ? '' : ` style="--drawer-w:${w}px"`}>
+    ${u.drawerFull ? '' : `<div class="drawer-grip hide-m" data-drawer-rsz data-dbl="resetDrawerW" role="separator" aria-orientation="vertical" aria-label="Resize task panel" aria-valuemin="${DRAWER_MIN}" aria-valuenow="${w}" tabindex="0" title="Drag to resize, double-click to reset"></div>`}
     <h2 class="sr" id="d-h">${sub ? 'Subtask: ' + esc(sub.title) : 'Task: ' + esc(t.title)}</h2>
     <div class="drawer-h">
       <button class="pillbtn" data-a="go" data-r="project" data-id="${p.id}" data-tab="board" style="font-size:12.5px"><span class="pdot" style="--c:${pColor(p)}"></span>${esc(p.name)}</button><span class="faint">/</span><span class="mono faint" style="font-size:11.5px;padding:0 6px">${t.key}</span>

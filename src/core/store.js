@@ -20,7 +20,7 @@ function savedWorkspace() {
     return 'all';
   }
 }
-export const DEVICE_PREFS = ['theme', 'accent', 'side', 'density', 'motion', 'dateFmt', 'home', 'openTasks'];
+export const DEVICE_PREFS = ['theme', 'accent', 'side', 'density', 'motion', 'dateFmt', 'home', 'openTasks', 'drawerW'];
 const devicePrefs = prefs => Object.fromEntries(DEVICE_PREFS.filter(k => prefs && Object.hasOwn(prefs, k)).map(k => [k, prefs[k]]));
 const sharedPrefs = prefs => Object.fromEntries(Object.entries(prefs).filter(([k]) => !DEVICE_PREFS.includes(k)));
 export const DEFAULT_PREFS = {
@@ -33,6 +33,7 @@ export const DEFAULT_PREFS = {
   motion: 'system',
   home: 'home',
   openTasks: 'drawer',
+  drawerW: null,
   name: 'Me',
   title: '',
 };
