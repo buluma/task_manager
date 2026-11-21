@@ -184,6 +184,13 @@ test('create parity: a task with every field given', () => {
   assert.deepEqual(s, a);
 });
 
+test('create parity: an omitted cycle defaults to the current week', () => {
+  const a = viaApp(() => app.createTask({ title: 'Plan', status: 'backlog', assignee: 'm1' }));
+  const s = viaServer(d => createTask(d, PREFS, TODAY, { title: 'Plan' }, NOW));
+  assert.equal(a.tasks.at(-1).cycle, '2026-10-12');
+  assert.deepEqual(s, a);
+});
+
 /* An app handler against the API route that does the same thing. */
 const handlerCase = (title, onApp, onServer, setup = () => {}) =>
   test(title, () => {

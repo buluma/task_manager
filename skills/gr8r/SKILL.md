@@ -71,7 +71,7 @@ Add `--json` to any command for machine-readable output. Values:
 - dates: `YYYY-MM-DD`; `none` clears due, start, cycle, estimate, completed, recur, assignee
 - cycles: weekly, named by the date of their first day. Open tasks left in a past cycle roll into the current one (`carried` counts how often, `past` lists where they were). The app does it while open and the server does it on the first API call after the week turns, so `--cycle current` is right with no tab open.
 - a new task made in todo, progress or review starts today and is due three days later unless `--start`/`--due` are given (`--due none` for no due date); backlog tasks (the default for `gr8r add`) and tasks added as done or cancelled get no dates
-- `--cycle current` means this week's cycle (weeks start on the day set in the app's prefs)
+- New tasks default to the current week's cycle; `--cycle current` selects it explicitly, and `--cycle none` leaves a task outside a cycle (weeks start on the day set in the app's prefs)
 
 ## Behaviours worth knowing
 

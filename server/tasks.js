@@ -217,7 +217,12 @@ export function createTask(data, prefs, today, input, now) {
   const p = fields.project ? data.projects.find(p => p.id === fields.project) : data.projects.find(p => !p.archived);
   if (!p) throw bad('no project to add the task to');
   // The API's defaults for a new task: the backlog, assigned to whoever creates it (an agent owns its own tasks).
-  const t = addTask(data, p, { status: 'backlog', assignee: actorOf(data), cycle: null, ...fields }, changeCtx(data, now));
+  const t = addTask(
+    data,
+    p,
+    { status: 'backlog', assignee: actorOf(data), cycle: cycleStart(today, +(prefs?.weekStart ?? 1)), ...fields },
+    changeCtx(data, now),
+  );
   joinProject(data, p);
   if (completed) t.completedAt = completedStamp(completed);
   return t;
