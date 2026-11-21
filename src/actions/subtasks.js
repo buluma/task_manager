@@ -62,7 +62,7 @@ A.promoteSub = el => {
         status: s.done ? 'done' : 'todo',
         assignee: s.assignee || t.assignee,
         priority: t.priority,
-        due: s.due || null,
+        ...(s.due && { due: s.due }),
         labels: [...t.labels],
         desc: s.note ? `<p>${esc(s.note)}</p>` : '',
       });

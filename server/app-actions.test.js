@@ -130,7 +130,7 @@ test('duplicating a task takes the next key number, without skipping one', () =>
   assert.equal(S.data.projects[0].seq, 4);
 });
 
-test('the New task dialog fills in today and three days out, and drops them if the task goes to the backlog untouched', async () => {
+test('the New task dialog supplies default dates for both scheduled and backlog tasks', async () => {
   const p = { ...emptyWorkspace().projects[0] };
   S.data = { ...emptyWorkspace(), teams: TEAMS_SEED.map(x => ({ ...x })), projects: [p], tasks: [] };
   const create = (status, change = {}) => {
@@ -143,11 +143,18 @@ test('the New task dialog fills in today and three days out, and drops them if t
   };
   const { dOff } = await import('../src/core/utils.js');
   const todo = create('todo');
-  assert.deepEqual([todo.start, todo.due], [dOff(0), dOff(3)]);
+  assert.deepEqual([todo.start, todo.due], [dOff(0), dOff(2)]);
   const backlog = create('backlog');
-  assert.deepEqual([backlog.start, backlog.due], [null, null]);
+  assert.deepEqual([backlog.start, backlog.due], [dOff(0), dOff(2)]);
   const picked = create('backlog', { due: '2030-01-01' });
-  assert.deepEqual([picked.start, picked.due], [null, '2030-01-01']);
+  assert.deepEqual([picked.start, picked.due], [dOff(0), '2030-01-01']);
+  S.ui.modals = [];
+  app.A.newTask({ dataset: { project: p.id } });
+  S.ui.pop = { type: 'estimate', id: '__form' };
+  app.A.popPick({ dataset: { v: '5d' } });
+  fields['#f-title'] = { value: 'estimated' };
+  app.A.submitTask();
+  assert.deepEqual([S.data.tasks.at(-1).estimate, S.data.tasks.at(-1).due], ['5d', dOff(5)]);
 });
 
 test('mark all read leaves the other workspace unread', () => {

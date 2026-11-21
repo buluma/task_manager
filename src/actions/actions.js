@@ -9,7 +9,7 @@ import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject
 import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
 import { linkTo } from '../core/links.js';
-import { addTask, changeTask, nextKey } from '../core/tasks.js';
+import { addTask, changeTask, defaultDates, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
 import { isWorkspace, workspaceOf } from '../core/workspaces.js';
 import { addMembers, removeMember } from '../core/members.js';
@@ -278,6 +278,10 @@ A.popPick = el => {
   if ((field === 'estimate' || field === 'due' || field === 'start') && !v) v = null;
   S.ui.pop = null;
   const patch = { [field]: v };
+  if (field === 'estimate' && p.id === '__form' && S.ui.form.shown && S.ui.form.due === S.ui.form.shown.due) {
+    patch.due = defaultDates({ estimate: v, start: S.ui.form.start }, Date.now()).due;
+    S.ui.form.shown.due = patch.due;
+  }
   if (field === 'due' && v && p.id !== '__form') {
     const t = task(p.id);
     if (t.start && t.start > v) patch.start = v;
@@ -469,6 +473,7 @@ A.editTask = el => {
     status: t.status,
     assignee: t.assignee,
     priority: t.priority,
+    estimate: t.estimate ?? null,
     due: t.due,
     start: t.start,
     labels: [...t.labels],
@@ -487,8 +492,8 @@ A.newTask = el => {
     projectFromKey(S.ui.composer?.ctx) ||
     (S.ui.drawer && task(S.ui.drawer)?.project) ||
     visibleProjects().find(p => canSee(p) && p.status !== 'complete')?.id;
-  // as addTask's defaults: starts today, due in three days (or on the day picked), shown so they can be changed
-  const shown = { due: d.due || dOff(3), start: d.due && d.due < dOff(0) ? d.due : dOff(0) };
+  const shown = defaultDates(d.due ? { due: d.due } : {}, Date.now());
+  if (d.due) shown.due = d.due;
   S.ui.form = {
     title: '',
     desc: '',
@@ -496,6 +501,7 @@ A.newTask = el => {
     status: 'todo',
     assignee: d.assignee || D().me,
     priority: 'medium',
+    estimate: null,
     ...shown,
     shown,
     labels: [],
@@ -546,11 +552,10 @@ A.submitTask = () => {
     status: f.status,
     assignee: f.assignee,
     priority: f.priority,
+    estimate: f.estimate,
     due: f.due,
     start: f.start && f.due && f.start > f.due ? f.due : f.start,
     labels: f.labels,
-    // a task put in the backlog is not scheduled: drop the dates the dialog filled in unless they were changed
-    ...(!m.edit && f.status === 'backlog' && f.shown && { due: f.due === f.shown.due ? null : f.due, start: f.start === f.shown.start ? null : f.start }),
     recur: f.recur,
     subtasks: f.subtasks,
   };

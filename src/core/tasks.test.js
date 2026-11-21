@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addTask, changeTask, nextKey } from './tasks.js';
 
-const NOW = 1000;
+const NOW = new Date(2026, 9, 22, 12).getTime();
 let n = 0;
 const ctx = { by: 'm2', now: NOW, newId: p => p + ++n };
 const state = () => ({
@@ -55,8 +55,8 @@ test('addTask fills the defaults, keys it from its project, puts it last and log
       status: 'backlog',
       assignee: null,
       priority: 'none',
-      due: null,
-      start: null,
+      due: '2026-10-24',
+      start: '2026-10-22',
       labels: [],
       subtasks: [],
       deps: [],
@@ -153,19 +153,29 @@ test('moving to another project re-keys the task from that project; archived goe
   assert.deepEqual([d.tasks[0].archived, d.activity[0].verb], [false, 'restored']);
 });
 
-test('a new scheduled task starts the day it is made and is due three days later, unless dates are given or cleared', () => {
+test('new tasks start today and are due two days later unless dates are given or cleared', () => {
   const at = { ...ctx, now: new Date(2026, 9, 22, 23, 30).getTime() };
   const make = fields => addTask(state(), state().projects[0], { title: 'x', ...fields }, at);
   const dates = t => [t.start, t.due];
-  assert.deepEqual(dates(make({})), ['2026-10-22', '2026-10-25']);
+  assert.deepEqual(dates(make({})), ['2026-10-22', '2026-10-24']);
   assert.deepEqual(dates(make({ due: '2026-11-30' })), ['2026-10-22', '2026-11-30']);
-  assert.deepEqual(dates(make({ start: '2026-11-01' })), ['2026-11-01', '2026-11-04'], 'due stays after a later start');
+  assert.deepEqual(dates(make({ start: '2026-11-01' })), ['2026-11-01', '2026-11-03'], 'due stays after a later start');
   assert.deepEqual(dates(make({ due: '2026-10-01' })), ['2026-10-01', '2026-10-01'], 'start stays on or before an earlier due');
   assert.deepEqual(dates(make({ due: null, start: null })), [null, null], 'cleared on purpose');
   assert.deepEqual(dates(make({ due: null })), ['2026-10-22', null]);
-  assert.deepEqual(dates(make({ status: 'done' })), [null, null], 'a task made already closed, such as an import, gets no dates');
-  assert.deepEqual(dates(make({ status: 'cancelled' })), [null, null]);
-  assert.deepEqual(dates(make({ status: 'backlog' })), [null, null], 'the backlog is not scheduled');
-  assert.deepEqual(dates(make({ status: 'backlog', due: '2026-11-30' })), [null, '2026-11-30'], 'a date given still counts');
-  for (const status of ['todo', 'progress', 'review']) assert.deepEqual(dates(make({ status })), ['2026-10-22', '2026-10-25'], status);
+  assert.deepEqual(dates(make({ status: 'done' })), ['2026-10-22', '2026-10-24'], 'closed tasks get dates too');
+  assert.deepEqual(dates(make({ status: 'cancelled' })), ['2026-10-22', '2026-10-24']);
+  assert.deepEqual(dates(make({ status: 'backlog' })), ['2026-10-22', '2026-10-24'], 'backlog tasks get dates too');
+  assert.deepEqual(dates(make({ status: 'backlog', due: '2026-11-30' })), ['2026-10-22', '2026-11-30'], 'a date given still counts');
+  for (const status of ['todo', 'progress', 'review']) assert.deepEqual(dates(make({ status })), ['2026-10-22', '2026-10-24'], status);
+});
+
+test('new tasks use their estimate or a two-day deadline, including backlog tasks', () => {
+  const at = { ...ctx, now: new Date(2026, 9, 22, 23, 30).getTime() };
+  const make = fields => addTask(state(), state().projects[0], { title: 'x', ...fields }, at);
+  assert.deepEqual([make({ status: 'backlog' }).start, make({ status: 'backlog' }).due], ['2026-10-22', '2026-10-24']);
+  assert.equal(make({ estimate: '2h' }).due, '2026-10-23');
+  assert.equal(make({ estimate: '3d' }).due, '2026-10-25');
+  assert.equal(make({ estimate: 'unknown' }).due, '2026-10-24');
+  assert.equal(make({ estimate: '2h', due: null }).due, null);
 });
