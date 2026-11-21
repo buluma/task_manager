@@ -119,10 +119,11 @@ test("PATCH changes a comment's text and keeps its author and time, without logg
   const activity = stored().state.data.activity.length;
   const r = await call('PATCH', `/api/tasks/gr-1/comments/${a.id}`, { text: '  typo  ' });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.comment, { ...a, text: 'typo' });
+  const edited = NOW.getTime();
+  assert.deepEqual(r.body.comment, { ...a, text: 'typo', edited });
   assert.deepEqual(
     stored().state.data.comments.find(c => c.id === a.id),
-    { ...a, text: 'typo' },
+    { ...a, text: 'typo', edited },
   );
   assert.equal(stored().state.data.activity.length, activity);
   const rev = stored().rev;

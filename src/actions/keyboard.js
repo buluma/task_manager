@@ -115,6 +115,11 @@ document.addEventListener('keydown', e => {
       render();
       return;
     }
+    if (S.ui.cmtEdit) {
+      if (typing) t.blur();
+      A.cancelEditComment();
+      return;
+    }
     if (S.ui.composer) {
       A.cancelComposer();
       return;

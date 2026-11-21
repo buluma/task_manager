@@ -6,7 +6,7 @@ import { PR, PSTAT, toggleLabel } from '../core/constants.js';
 import { adoptPriorities } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
-import { addComment, removeComment } from '../core/comments.js';
+import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, nextKey } from '../core/tasks.js';
@@ -334,6 +334,7 @@ A.openTask = el => {
   S.ui.modals = [];
   S.ui.mention = null;
   S.ui.subOpen = null;
+  S.ui.cmtEdit = null;
   S.ui.drawerTab = S.ui.drawerTab || 'comments';
   render();
   const dr = $('.drawer');
@@ -343,6 +344,7 @@ A.closeDrawer = () => {
   S.ui.drawer = null;
   S.ui.drawerFull = false;
   S.ui.subOpen = null;
+  S.ui.cmtEdit = null;
   render();
 };
 A.skipToContent = () => {
@@ -749,6 +751,40 @@ A.postComment = el => {
   ) {
     if (S.ui.route === 'inbox') toast('Reply posted');
   }
+};
+/* Editing one of your own comments in place: the text is kept in S.ui.cmtEdit until it is saved or dropped. */
+A.editComment = el => {
+  const c = D().comments.find(x => x.id === el.dataset.id);
+  if (!c) return;
+  S.ui.cmtEdit = { id: c.id, text: c.text };
+  render();
+  const ta = $('#cmt-edit');
+  if (ta) {
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+};
+IN.cmtEdit = el => {
+  if (S.ui.cmtEdit) S.ui.cmtEdit.text = el.value;
+  if (el.dataset.autosize != null) autosize(el);
+};
+A.cancelEditComment = () => {
+  S.ui.cmtEdit = null;
+  render();
+};
+KEY.saveComment = () => A.saveComment();
+A.saveComment = () => {
+  const ed = S.ui.cmtEdit;
+  const c = ed && D().comments.find(x => x.id === ed.id);
+  if (!c) return A.cancelEditComment();
+  const txt = ed.text.trim();
+  if (!txt) {
+    $('#cmt-edit')?.focus();
+    return;
+  }
+  S.ui.cmtEdit = null;
+  if (txt === c.text) return render();
+  mutate(() => editComment(c, txt, Date.now()));
 };
 A.delComment = el => {
   const c = D().comments.find(x => x.id === el.dataset.id);
