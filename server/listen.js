@@ -1,4 +1,4 @@
-/* Where the server listens. GR8R_HOST is one address or a comma-separated list: the launchd job passes the
+/* Where the server listens. GR8R_HOST is one address or a comma-separated list: the live server's start script passes the
    Tailscale IP, for http on the tailnet, and 127.0.0.1, which `tailscale serve` proxies HTTPS to (Tailscale on
    macOS cannot proxy to its own tailnet address). Never 0.0.0.0, which would also expose it on the local network. */
 import http from 'node:http';
