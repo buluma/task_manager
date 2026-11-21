@@ -39,7 +39,7 @@ gr8r set KEY  [--title T] [--project KEY] [--status S] [--priority P] [--assigne
 gr8r done KEY                 # prints the next occurrence if the task repeats
 gr8r rm KEY [--purge]        gr8r restore KEY
 gr8r subtask add KEY TITLE    gr8r subtask done|reopen|rm KEY SUBTASK_ID
-gr8r deps KEY                 gr8r dep add|rm KEY OTHER_KEY      # KEY waits for OTHER_KEY
+gr8r deps KEY                 gr8r dep add|rm KEY OTHER_KEY      # KEY waits for OTHER_KEY; a cycle is refused
 gr8r comments KEY             gr8r comment KEY TEXT [--at DATE]  gr8r comment edit KEY COMMENT_ID TEXT  gr8r comment rm KEY COMMENT_ID
 gr8r pr link KEY URL          # records a github.com/OWNER/REPO/pull/N link as a "PR: URL" comment; repeating it is a no-op
 gr8r attach KEY FILE [TEXT]   # uploads a png/jpeg/gif/webp (max 5 MB) and comments TEXT above ![FILE](/files/...)
