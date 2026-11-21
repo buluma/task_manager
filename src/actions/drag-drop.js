@@ -6,7 +6,8 @@ import { mutate, toast } from '../ui/toast.js';
 import { fxSet, render } from '../shell/render.js';
 import { viewOf } from '../shell/view-engine.js';
 import { beforeOf, drawnOrders, dropOrders, forceManual, isManual } from '../core/reorder.js';
-import { applyPatch, updateTask } from './actions.js';
+import { drawerWidth } from '../core/drawer.js';
+import { DBL, applyPatch, updateTask } from './actions.js';
 
 export let DRAG = null;
 export function clearDropMarks() {
@@ -202,9 +203,43 @@ document.addEventListener('drop', e => {
   }
 });
 
-/* timeline bar drag + table column resize (pointer events) */
+/* Sets the task drawer's width while it is dragged or nudged, without a redraw; `keep` saves it as this device's pref. */
+export function setDrawerW(grip, want, keep) {
+  const w = drawerWidth(want, innerWidth);
+  grip.closest('.drawer').style.setProperty('--drawer-w', w + 'px');
+  grip.setAttribute('aria-valuenow', w);
+  if (keep) {
+    S.prefs.drawerW = w;
+    save();
+  }
+}
+
+DBL.resetDrawerW = () => {
+  S.prefs.drawerW = null;
+  save();
+  render();
+};
+
+/* timeline bar drag + table column resize + task drawer resize (pointer events) */
 document.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
+  const grip = e.target.closest?.('[data-drawer-rsz]');
+  if (grip) {
+    e.preventDefault();
+    grip.setPointerCapture?.(e.pointerId);
+    grip.classList.add('on');
+    // The drawer is pinned to the right, so its width is how far the pointer is from the window's right edge.
+    const mv = ev => setDrawerW(grip, innerWidth - ev.clientX, false);
+    const up = ev => {
+      removeEventListener('pointermove', mv);
+      removeEventListener('pointerup', up);
+      grip.classList.remove('on');
+      setDrawerW(grip, innerWidth - ev.clientX, true);
+    };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', up);
+    return;
+  }
   const rz = e.target.closest?.('[data-rsz]');
   if (rz) {
     e.preventDefault();
