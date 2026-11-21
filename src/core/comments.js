@@ -15,9 +15,13 @@ export function addComment(data, t, text, ctx, { at } = {}) {
   return c;
 }
 
-/* A fix to the text: the comment keeps its id, author, time and reactions, and the edit is not logged. */
-export function editComment(c, text) {
+/* A fix to the text: the comment keeps its id, author, time and reactions, and the edit is not logged. `edited` records
+   when it last changed, so the app can say so; the same text again changes nothing. Returns whether it changed. */
+export function editComment(c, text, now) {
+  if (c.text === text) return false;
   c.text = text;
+  c.edited = now;
+  return true;
 }
 
 export function removeComment(data, c) {

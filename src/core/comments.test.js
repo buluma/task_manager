@@ -47,10 +47,17 @@ test('removeComment drops that comment only, without logging', () => {
   assert.equal(d.activity.length, 1);
 });
 
-test('editComment changes only the text: same id, author, time and reactions, and nothing logged', () => {
+test('editComment changes the text and stamps when: same id, author, time and reactions, and nothing logged', () => {
   const d = state();
   const before = { ...d.comments[0] };
-  editComment(d.comments[0], 'First, fixed');
-  assert.deepEqual(d.comments[0], { ...before, text: 'First, fixed' });
+  assert.equal(editComment(d.comments[0], 'First, fixed', NOW), true);
+  assert.deepEqual(d.comments[0], { ...before, text: 'First, fixed', edited: NOW });
   assert.deepEqual([d.activity.length, d.tasks[0].updated], [0, 1]);
+});
+
+test('editComment with the same text changes nothing and is not marked edited', () => {
+  const d = state();
+  const before = { ...d.comments[0] };
+  assert.equal(editComment(d.comments[0], 'First', NOW), false);
+  assert.deepEqual(d.comments[0], before);
 });

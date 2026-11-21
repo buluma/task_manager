@@ -416,9 +416,13 @@
 .cmt .who b {
   font-weight: 600;
 }
-.cmt .who time {
+.cmt .who time,
+.cmt .who .edited {
   color: var(--text-3);
   font-size: var(--fs-xs);
+}
+.cmt .cmt-edit {
+  margin-top: 4px;
 }
 .cmt .txt {
   font-size: var(--fs);

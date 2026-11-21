@@ -312,7 +312,10 @@ async function main(argv) {
     case 'comments': {
       const { comments } = await api('GET', `/api/tasks/${key()}/comments`);
       const when = at => new Date(at).toISOString().slice(0, 16).replace('T', ' ');
-      return out(comments, comments.length ? comments.map(c => `${when(c.at)}  ${c.id}\n${c.text}`).join('\n\n') : 'no comments');
+      return out(
+        comments,
+        comments.length ? comments.map(c => `${when(c.at)}  ${c.id}${c.edited ? '  (edited)' : ''}\n${c.text}`).join('\n\n') : 'no comments',
+      );
     }
     case 'comment': {
       if (rest[0] === 'rm') {

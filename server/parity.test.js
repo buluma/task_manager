@@ -6,7 +6,7 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { app, fields, S, task, emptyWorkspace } from './app-harness.js';
 import { archiveTask, createTask, patchTask, purgeTask } from './tasks.js';
-import { addComment, deleteComment } from './comments.js';
+import { addComment, deleteComment, editComment } from './comments.js';
 import { archiveProject, createProject, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, patchSubtask, removeDep } from './relations.js';
 import { addMilestone, createMembers, createTeam, deleteMember, deleteMilestone, deleteTeam, patchMilestone, patchTeam } from './people.js';
@@ -229,7 +229,7 @@ subCase(
   d => deleteSubtask(d, 'GR-1', 's1', NOW),
 );
 
-/* Comments: the drawer's composer and delete button against the comment routes. GR-1 starts with one comment, c1. */
+/* Comments: the drawer's composer, edit box and delete button against the comment routes. GR-1 starts with one comment, c1. */
 const commentCase = (name, ...rest) => handlerCase(`comment parity: ${name}`, ...rest);
 
 commentCase(
@@ -239,6 +239,15 @@ commentCase(
     app.A.postComment({ dataset: { id: 't1' } });
   },
   d => addComment(d, 'GR-1', { text: '  Looks good  ' }, NOW),
+);
+commentCase(
+  'editing',
+  () => {
+    app.A.editComment({ dataset: { id: 'c1' } });
+    app.IN.cmtEdit({ value: '  First draft is up, v2  ', dataset: {} });
+    app.A.saveComment();
+  },
+  d => editComment(d, 'GR-1', 'c1', { text: '  First draft is up, v2  ' }, NOW),
 );
 commentCase(
   'deleting',
