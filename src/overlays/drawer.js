@@ -195,7 +195,17 @@ export function drawerHtml(t) {
 export function commentHtml(c) {
   const m = mem(c.by);
   const mine = c.by === D().me;
-  return `<div class="cmt">${av(c.by, 'md', false)}<div class="body"><div class="who"><b>${esc(m?.name)}</b><time>${ago(c.at)}</time>${mine ? `<span class="sp"></span><button class="ibtn ibtn-xs" data-a="delComment" data-id="${c.id}" aria-label="Delete comment" data-tip="Delete">${ic('trash-2', 12)}</button>` : ''}</div><div class="txt">${fmtComment(c.text)}</div>
+  const ed = S.ui.cmtEdit?.id === c.id ? S.ui.cmtEdit : null;
+  const tools =
+    mine && !ed
+      ? `<span class="sp"></span><button class="ibtn ibtn-xs" data-a="editComment" data-id="${c.id}" aria-label="Edit comment" data-tip="Edit">${ic('pencil', 12)}</button><button class="ibtn ibtn-xs" data-a="delComment" data-id="${c.id}" aria-label="Delete comment" data-tip="Delete">${ic('trash-2', 12)}</button>`
+      : '';
+  const edited = c.edited ? `<span class="edited" title="Edited ${esc(new Date(c.edited).toLocaleString())}">edited</span>` : '';
+  const body = ed
+    ? `<div class="cbox cmt-edit"><textarea id="cmt-edit" data-in="cmtEdit" data-key-mod-enter="saveComment" aria-label="Edit comment" rows="2" data-autosize>${esc(ed.text)}</textarea>
+      <div class="row"><span class="sp"></span><span class="faint hide-m" style="font-size:11px">${MOD}+Enter</span><button class="btn btn-ghost btn-sm" data-a="cancelEditComment">Cancel</button><button class="btn btn-primary btn-sm" data-a="saveComment">Save</button></div></div>`
+    : `<div class="txt">${fmtComment(c.text)}</div>`;
+  return `<div class="cmt">${av(c.by, 'md', false)}<div class="body"><div class="who"><b>${esc(m?.name)}</b><time>${ago(c.at)}</time>${edited}${tools}</div>${body}
     <div class="reacts">${Object.entries(c.re || {})
       .filter(([, v]) => v.length)
       .map(

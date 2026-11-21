@@ -449,7 +449,7 @@ export function createApp({
       allow('PATCH', 'DELETE');
       if (method === 'DELETE') return json(res, 200, { comment: mutate(d => deleteComment(d, key, parts[3])) });
       const body = await readJson(req, 'comment');
-      return json(res, 200, { comment: mutate(d => editComment(d, key, parts[3], body)) });
+      return json(res, 200, { comment: mutate((d, p, today, t) => editComment(d, key, parts[3], body, t)) });
     }
     if (what === 'tasks' && parts.length === 2) {
       allow('GET', 'PATCH', 'DELETE');

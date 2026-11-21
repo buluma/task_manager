@@ -73,6 +73,7 @@ export const S = {
     sel: new Set(),
     composer: null,
     editCell: null,
+    cmtEdit: null,
     openTasks: {},
     collapsedGroups: {},
     calDate: iso(TODAY),

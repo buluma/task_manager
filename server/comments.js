@@ -42,11 +42,11 @@ function findComment(data, key, id) {
   return c;
 }
 
-/* Changes only the text, so a fixed comment keeps its place and date; nothing is logged or raised. */
-export function editComment(data, key, id, input) {
+/* Changes only the text (and `edited`, when), so a fixed comment keeps its place and date; nothing is logged or raised. */
+export function editComment(data, key, id, input, now) {
   const text = textOf(input, ['text']);
   const c = findComment(data, key, id);
-  reword(c, text);
+  reword(c, text, now);
   return c;
 }
 

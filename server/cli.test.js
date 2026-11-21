@@ -298,7 +298,8 @@ test('comment adds, comments lists, comment edit fixes, comment rm deletes', asy
   const edit = await run(['comment', 'edit', 'GR-1', id, 'looks', 'great']);
   assert.equal(edit.code, 0, edit.stderr);
   assert.match(edit.stdout, new RegExp(`edited comment ${id}`));
-  assert.match((await run(['comments', 'GR-1'])).stdout, /2026-07-12 00:00 +\w+\nlooks great/);
+  assert.match((await run(['comments', 'GR-1'])).stdout, /2026-07-12 00:00 +\w+ +\(edited\)\nlooks great/);
+  assert.doesNotMatch((await run(['comments', 'GR-1'])).stdout, /edited\)\nship it/);
   assert.notEqual((await run(['comment', 'edit', 'GR-1', id])).code, 0);
   assert.equal((await run(['comment', 'rm', 'GR-1', id])).code, 0);
   assert.doesNotMatch((await run(['comments', 'GR-1'])).stdout, /looks great/);
