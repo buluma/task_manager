@@ -16,10 +16,8 @@ export function nextKey(p) {
   return p.key + '-' + p.seq;
 }
 
-/* A new scheduled task (To Do, In Progress or Review) starts the day it is made and is due three days later. A date
-   given is kept (start moves back to an earlier due, due forward from a later start), and null means none on purpose.
-   A task made in the backlog is not scheduled yet, and one made closed (an import) is history: neither gets dates. */
-const DUE_IN = 3;
+/* Dates have day precision. Estimates in hours and minutes are added to the creation time; day estimates and the
+   two-day default use calendar days. Explicit dates, including null, take precedence. */
 // the local day of a timestamp, and day arithmetic in UTC (as recur.js) so a DST change can't shift it
 const dayOf = ms => {
   const d = new Date(ms);
@@ -29,13 +27,25 @@ const plusDays = (day, n) => {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
-function defaultDates(fields, now) {
-  if (['backlog', 'done', 'cancelled'].includes(fields.status)) return {};
+export function defaultDates(fields, now) {
   const today = dayOf(now);
   const out = {};
   if (fields.start === undefined) out.start = fields.due && fields.due < today ? fields.due : today;
   const from = fields.start ?? out.start ?? today;
-  if (fields.due === undefined) out.due = plusDays(from > today ? from : today, DUE_IN);
+  if (fields.due === undefined) {
+    const base = from > today ? from : today;
+    const estimate = /^(\d+(?:\.\d+)?)\s*([mhd])$/i.exec(fields.estimate?.trim() || '');
+    if (!estimate || +estimate[1] <= 0) out.due = plusDays(base, 2);
+    else if (estimate[2].toLowerCase() === 'd') out.due = plusDays(base, Math.ceil(+estimate[1]));
+    else {
+      const date = new Date(now);
+      if (base !== today) {
+        const [year, month, day] = base.split('-').map(Number);
+        date.setFullYear(year, month - 1, day);
+      }
+      out.due = dayOf(date.getTime() + +estimate[1] * (estimate[2].toLowerCase() === 'h' ? 3600000 : 60000));
+    }
+  }
   return out;
 }
 
