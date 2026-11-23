@@ -109,6 +109,11 @@
   margin: 0 calc(-1 * var(--gutter));
   padding: 0 calc(var(--gutter) - 10px);
 }
+.page.project-notes {
+  width: 100%;
+  margin: 0;
+  padding-top: 12px;
+}
 .feed {
   display: flex;
   flex-direction: column;

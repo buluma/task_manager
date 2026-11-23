@@ -3,17 +3,17 @@ import { documentUrl } from '../core/project-notes.js';
 import { esc } from '../core/utils.js';
 
 export function projNotes(p) {
-  return `<div class="page" style="max-width:780px;padding-top:18px">
-    <div class="row" style="justify-content:flex-end;margin-bottom:12px">
+  return `<div class="page project-notes">
+    <div class="row" style="justify-content:flex-end;margin-bottom:8px">
       <button class="btn btn-primary btn-sm" data-a="editProjectNote" data-id="${esc(p.id)}">${ic('plus', 14)}Add note</button>
     </div>
-    <div class="col" style="gap:12px">
+    <div class="col" style="gap:8px">
       ${
         (p.notes || [])
           .map(note => {
             const url = documentUrl(note.url);
             return `<article class="panel" style="overflow-wrap:anywhere">
-          <div class="panel-h"><h2>${esc(note.title)}</h2><div class="acts">
+          <div class="panel-h" style="padding-bottom:6px"><h2>${esc(note.title)}</h2><div class="acts">
             <button class="ibtn ibtn-sm" data-a="editProjectNote" data-id="${esc(p.id)}" data-note="${esc(note.id)}" aria-label="Edit ${esc(note.title)}">${ic('pencil', 14)}</button>
             <button class="ibtn ibtn-sm" data-a="deleteProjectNote" data-id="${esc(p.id)}" data-note="${esc(note.id)}" aria-label="Delete ${esc(note.title)}">${ic('trash-2', 14)}</button>
           </div></div>
