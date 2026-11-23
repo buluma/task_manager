@@ -6,6 +6,7 @@ import { D, S, mem, pColor, proj, task, teamsList } from '../core/store.js';
 import { WORKSPACES } from '../core/workspaces.js';
 import { av, lbl, prPill, stPill } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
+import { projectNoteModal } from '../views/project-notes.js';
 import { teamModal } from '../features/teams.js';
 
 export function openModal(m) {
@@ -51,6 +52,17 @@ export function modalHtml(m) {
         'sm',
         `${H(m.title)}<form class="modal-b" data-submit="promptSubmit"><div class="field"><label class="label" for="prompt-in">${esc(m.label)}</label><input class="input" id="prompt-in" value="${esc(m.value || '')}" autofocus></div></form><div class="modal-f"><span class="sp"></span><button class="btn btn-secondary" data-a="closeModal">Cancel</button><button class="btn btn-primary" data-a="promptSubmit">${esc(m.ok || 'Save')}</button></div>`,
       );
+    case 'projectNote': {
+      const p = proj(m.project);
+      return wrap(
+        '',
+        projectNoteModal(
+          p,
+          p?.notes?.find(n => n.id === m.note),
+          H,
+        ),
+      );
+    }
     case 'milestone': {
       const ms = m.name ? (proj(m.project)?.milestones || []).find(x => x.name === m.name) : null;
       return wrap(

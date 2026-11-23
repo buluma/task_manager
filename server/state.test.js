@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mergeState } from '../src/core/merge.js';
 import { normalizeState, STATE_VERSION } from './state.js';
 
 const legacy = () => ({
@@ -152,4 +153,26 @@ test('historical activity and Inbox references can outlive their task or author'
   state.data.activity = [{ id: 'a1', task: 'purged', by: 'removed', verb: 'completed' }];
   state.data.notifs = [{ id: 'n1', task: 'purged', by: 'removed', text: 'completed' }];
   assert.doesNotThrow(() => normalizeState(state));
+});
+
+test('project notes survive storage and concurrent additions to legacy projects', () => {
+  const base = normalizeState(legacy());
+  const mine = structuredClone(base);
+  const theirs = structuredClone(base);
+  const note = { id: 'n1', title: 'Kickoff', body: 'First line\nSecond line', url: '' };
+  const document = { id: 'n2', title: 'Spec', body: '', url: 'https://example.com/spec' };
+  mine.data.projects[0].notes = [note];
+  theirs.data.projects[0].notes = [document];
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.deepEqual(conflicts, []);
+  assert.deepEqual(normalizeState(state).data.projects[0].notes, [note, document]);
+});
+
+test('workspace storage refuses invalid project notes and unsafe document links', () => {
+  const state = normalizeState(legacy());
+  const note = { id: 'n1', title: 'Spec', body: '', url: 'https://example.com/spec' };
+  for (const notes of [[note, note], [{ ...note, title: ' ' }], [{ ...note, body: null }], [{ ...note, url: 'javascript:alert(1)' }]]) {
+    state.data.projects[0].notes = notes;
+    assert.throws(() => normalizeState(state), /project.notes/);
+  }
 });
