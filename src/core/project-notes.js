@@ -6,3 +6,13 @@ export function documentUrl(value) {
     return null;
   }
 }
+
+export function addProjectNote(project, fields, { by, newId }) {
+  const notes = (project.notes ??= []);
+  let id;
+  do id = newId('note');
+  while (notes.some(note => note.id === id));
+  const note = { id, ...fields, by };
+  notes.push(note);
+  return note;
+}

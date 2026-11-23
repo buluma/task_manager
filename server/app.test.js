@@ -580,3 +580,37 @@ test('/api/files/unreferenced lists, then deletes, old images that neither the s
   assert.deepEqual(fs.readdirSync(files).sort(), ['a', 'b', 'c', 'e'].map(name), 'referenced, backed-up and new images stay');
   assert.equal((await fetch(`${base}/api/files/unreferenced`, { method: 'POST' })).status, 405);
 });
+
+test('project notes API lists legacy notes and saves owner and agent attribution', async () => {
+  const initial = structuredClone(state);
+  initial.data.members.push({ id: 'agent-codex', name: 'Codex', agent: true });
+  const project = initial.data.projects[0];
+  const legacy = { id: 'old', title: 'Legacy', body: '', url: '' };
+  project.notes = [legacy];
+  assert.equal((await put({ baseRev: 0, state: initial })).status, 200);
+  const url = base + '/api/projects/gr/notes';
+  const post = (body, agent) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(agent ? { 'X-Gr8r-Agent': agent } : {}) },
+      body: JSON.stringify(body),
+    });
+  assert.deepEqual(await (await fetch(url)).json(), { notes: [legacy] });
+  const owner = await post({ title: 'Owner note' });
+  assert.equal(owner.status, 201);
+  const { note: ownerNote } = await owner.json();
+  assert.equal(ownerNote.by, 'm1');
+
+  const agent = await post({ title: ' Agent note ', body: 'First line\nSecond line', url: 'https://example.com/spec' }, 'Codex');
+  assert.equal(agent.status, 201);
+  const { note } = await agent.json();
+  assert.ok(note.id);
+  assert.deepEqual(note, { id: note.id, title: 'Agent note', body: 'First line\nSecond line', url: 'https://example.com/spec', by: 'agent-codex' });
+  for (const body of [{ title: ' ' }, { title: 'Invalid', body: null }, { title: 'Invalid', url: 'javascript:alert(1)' }, { title: 'Spoofed', by: 'm1' }]) {
+    assert.equal((await post(body, 'Codex')).status, 400);
+  }
+  assert.equal((await post({ title: 'Unknown agent' }, 'Unknown')).status, 400);
+  assert.equal((await fetch(base + '/api/projects/missing/notes')).status, 404);
+  assert.deepEqual(await (await fetch(url)).json(), { notes: [legacy, ownerNote, note] });
+  assert.deepEqual(normalizeState(JSON.parse(fs.readFileSync(dataFile, 'utf8')).state).data.projects[0].notes, [legacy, ownerNote, note]);
+});

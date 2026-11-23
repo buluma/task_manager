@@ -1,5 +1,5 @@
-import { documentUrl } from '../core/project-notes.js';
-import { S, canSee, proj } from '../core/store.js';
+import { addProjectNote, documentUrl } from '../core/project-notes.js';
+import { D, S, canSee, proj } from '../core/store.js';
 import { $, uid } from '../core/utils.js';
 import { openModal } from '../overlays/modals.js';
 import { mutate, toast } from '../ui/toast.js';
@@ -29,7 +29,7 @@ A.submitProjectNote = () => {
   const fields = { title, body, url: url || '' };
   mutate(() => {
     if (note) Object.assign(note, fields);
-    else (p.notes ??= []).push({ id: uid('note'), ...fields });
+    else addProjectNote(p, fields, { by: D().me, newId: uid });
     S.ui.modals.pop();
   });
 };
