@@ -314,6 +314,8 @@ test('the project Notes tab can add, edit and delete notes and document links', 
     const [note] = p.notes;
     assert.equal(S.ui.modals.length, 0);
     assert.equal(note.title, 'Design');
+    assert.equal(note.by, S.data.me);
+    assert.ok(pageProject().includes(S.data.members.find(m => m.id === note.by).name));
     assert.match(pageProject(), /&lt;b&gt;Draft&lt;\/b&gt;\nSecond line/);
     assert.match(pageProject(), /href="https:\/\/example\.com\/design"/);
 
@@ -327,6 +329,7 @@ test('the project Notes tab can add, edit and delete notes and document links', 
     submit();
     assert.equal(p.notes[0].id, note.id);
     assert.equal(p.notes[0].title, 'Design v2');
+    assert.equal(p.notes[0].by, note.by);
     assert.doesNotMatch(pageProject(), /Open document/);
 
     app.A.deleteProjectNote({ dataset: { id: p.id, note: note.id } });

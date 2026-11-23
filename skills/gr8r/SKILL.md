@@ -112,6 +112,7 @@ POST       /api/files            (raw image body, content-type image/...; open, 
 GET/DELETE /api/files/unreferenced  (DELETE removes what GET lists)
 GET/POST   /api/members          PATCH/DELETE /api/members/ID_OR_EMAIL
 GET/POST   /api/teams            PATCH/DELETE /api/teams/ID_OR_NAME
+GET/POST   /api/projects/KEY/notes       (POST: title, optional body and HTTP(S) url; send X-Gr8r-Agent for attribution)
 GET/POST   /api/projects/KEY/milestones   PATCH/DELETE /api/projects/KEY/milestones/NAME
 ```
 

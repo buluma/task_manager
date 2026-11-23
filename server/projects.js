@@ -5,6 +5,7 @@ import { archiveProject as archive, removeProject } from '../src/core/archive.js
 import { addProject, changeProject, repoName } from '../src/core/projects.js';
 import { PCOLORS, PSTAT } from '../src/core/constants.js';
 import { WORKSPACES, inWorkspace, isWorkspace } from '../src/core/workspaces.js';
+import { addProjectNote, documentUrl } from '../src/core/project-notes.js';
 import { ApiError, bad, changeCtx, isDate, joinProject } from './tasks.js';
 
 const CREATE = ['name', 'key', 'desc', 'color', 'icon', 'status', 'due', 'lead', 'repo', 'workspace'];
@@ -132,4 +133,15 @@ export function purgeProject(data, ref) {
   const p = findProject(data, ref);
   if (!p.archived) throw new ApiError(409, `${p.key} is not archived: archive it first (DELETE without purge), then purge`);
   return { project: p, tasks: removeProject(data, p) };
+}
+
+export function createProjectNote(data, key, input, now) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('body must be a JSON object');
+  for (const field of Object.keys(input)) if (!['title', 'body', 'url'].includes(field)) throw bad(`unknown field: ${field}`);
+  const { title, body = '', url = '' } = input;
+  if (typeof title !== 'string' || !title.trim()) throw bad('title must be a non-empty string');
+  if (typeof body !== 'string') throw bad('body must be a string');
+  const link = typeof url === 'string' && !url.trim() ? '' : documentUrl(url);
+  if (link === null) throw bad('url must be an HTTP or HTTPS URL');
+  return addProjectNote(findProject(data, key), { title: title.trim(), body, url: link }, changeCtx(data, now));
 }

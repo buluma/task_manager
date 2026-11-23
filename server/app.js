@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ApiError, archiveTask, changeCtx, createTask, findTask, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
-import { archiveProject, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
+import { archiveProject, createProjectNote, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } from './relations.js';
 import { addComment, deleteComment, editComment, listComments } from './comments.js';
 import { addComment as postComment } from '../src/core/comments.js';
@@ -345,6 +345,12 @@ export function createApp({
       }
       const body = await readJson(req, 'project');
       return json(res, 200, { project: mutate((d, p, today, t) => patchProject(d, key, body, t)) });
+    }
+    if (what === 'projects' && parts[2] === 'notes' && parts.length === 3) {
+      allow('GET', 'POST');
+      if (method === 'GET') return json(res, 200, { notes: findProject(needState().data, key).notes ?? [] });
+      const body = await readJson(req, 'project note');
+      return json(res, 201, { note: mutate((d, p, today, t) => createProjectNote(d, key, body, t)) });
     }
     if (what === 'projects' && parts[2] === 'milestones' && parts.length === 3) {
       allow('GET', 'POST');

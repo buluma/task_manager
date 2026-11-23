@@ -139,6 +139,7 @@ export function normalizeState(input) {
       for (const note of p.notes) {
         nonempty(note.title, 'project.notes.title');
         text(note.body, 'project.notes.body');
+        if (note.by !== undefined) nonempty(note.by, 'project.notes.by');
         need(note.url === '' || documentUrl(note.url), 'project.notes.url', 'expected an HTTP or HTTPS URL or an empty string');
       }
     }

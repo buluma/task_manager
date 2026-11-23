@@ -1,5 +1,6 @@
 import { ic } from '../core/icons.js';
 import { documentUrl } from '../core/project-notes.js';
+import { mem } from '../core/store.js';
 import { esc } from '../core/utils.js';
 
 export function projNotes(p) {
@@ -12,8 +13,9 @@ export function projNotes(p) {
         (p.notes || [])
           .map(note => {
             const url = documentUrl(note.url);
+            const author = mem(note.by)?.name || 'Unknown author';
             return `<article class="panel" style="overflow-wrap:anywhere">
-          <div class="panel-h" style="padding-bottom:6px"><h2>${esc(note.title)}</h2><div class="acts">
+          <div class="panel-h" style="padding-bottom:6px"><div><h2>${esc(note.title)}</h2><div class="muted" style="font-size:var(--fs-sm)">${esc(author)}</div></div><div class="acts">
             <button class="ibtn ibtn-sm" data-a="editProjectNote" data-id="${esc(p.id)}" data-note="${esc(note.id)}" aria-label="Edit ${esc(note.title)}">${ic('pencil', 14)}</button>
             <button class="ibtn ibtn-sm" data-a="deleteProjectNote" data-id="${esc(p.id)}" data-note="${esc(note.id)}" aria-label="Delete ${esc(note.title)}">${ic('trash-2', 14)}</button>
           </div></div>
