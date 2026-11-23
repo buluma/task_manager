@@ -294,3 +294,47 @@ test("an image pasted or dropped into the description editor is uploaded and add
     page.root = null;
   }
 });
+
+test('the project Notes tab can add, edit and delete notes and document links', async () => {
+  const { pageProject, PTABS } = await import('../src/pages/project.js');
+  const p = { ...emptyWorkspace().projects[0] };
+  S.data = { ...emptyWorkspace(), projects: [p] };
+  S.ui.route = 'project';
+  S.ui.params = { id: p.id, tab: 'notes' };
+  S.ui.modals = [];
+  const submit = () => listeners.submit[0]({ target: { dataset: { submit: 'submitProjectNote' } }, preventDefault() {} });
+  try {
+    assert.equal(PTABS[PTABS.findIndex(([id]) => id === 'activity') - 1][0], 'notes');
+    assert.match(pageProject(), /No notes yet/);
+    app.A.editProjectNote({ dataset: { id: p.id } });
+    fields['#note-title'] = { value: '  Design  ' };
+    fields['#note-body'] = { value: '<b>Draft</b>\nSecond line' };
+    fields['#note-url'] = { value: 'https://example.com/design' };
+    submit();
+    const [note] = p.notes;
+    assert.equal(S.ui.modals.length, 0);
+    assert.equal(note.title, 'Design');
+    assert.match(pageProject(), /&lt;b&gt;Draft&lt;\/b&gt;\nSecond line/);
+    assert.match(pageProject(), /href="https:\/\/example\.com\/design"/);
+
+    app.A.editProjectNote({ dataset: { id: p.id, note: note.id } });
+    fields['#note-title'].value = 'Design v2';
+    fields['#note-url'] = { value: 'javascript:alert(1)', focus() {} };
+    submit();
+    assert.equal(p.notes[0].title, 'Design');
+    assert.equal(S.ui.modals.length, 1);
+    fields['#note-url'].value = '';
+    submit();
+    assert.equal(p.notes[0].id, note.id);
+    assert.equal(p.notes[0].title, 'Design v2');
+    assert.doesNotMatch(pageProject(), /Open document/);
+
+    app.A.deleteProjectNote({ dataset: { id: p.id, note: note.id } });
+    assert.equal(p.notes.length, 1);
+    app.A.confirmOk();
+    assert.match(pageProject(), /No notes yet/);
+  } finally {
+    for (const id of ['#note-title', '#note-body', '#note-url']) delete fields[id];
+    S.ui.modals = [];
+  }
+});

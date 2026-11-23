@@ -1,5 +1,6 @@
 /** Upgrade and validate a workspace before it crosses the storage boundary. */
 import { DEFAULT_PRIOS, PSTAT, ST } from '../src/core/constants.js';
+import { documentUrl } from '../src/core/project-notes.js';
 import { repoName } from '../src/core/projects.js';
 
 export const STATE_VERSION = 1;
@@ -132,6 +133,14 @@ export function normalizeState(input) {
       obj(m, 'milestone');
       nonempty(m.name, 'milestone.name');
       date(m.date, 'milestone.date');
+    }
+    if (p.notes !== undefined) {
+      records(p.notes, 'project.notes');
+      for (const note of p.notes) {
+        nonempty(note.title, 'project.notes.title');
+        text(note.body, 'project.notes.body');
+        need(note.url === '' || documentUrl(note.url), 'project.notes.url', 'expected an HTTP or HTTPS URL or an empty string');
+      }
     }
     fields(p, 'project', ['desc', 'icon', 'color', 'team', 'lead', 'repo', 'workspace']);
     if (p.repo !== undefined && p.repo !== null) {

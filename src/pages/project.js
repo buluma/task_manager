@@ -1,5 +1,5 @@
 /* =====================================================================
-   PROJECT PAGE + VIEWS: overview, board, list, table, calendar, timeline, activity
+   PROJECT PAGE + VIEWS: overview, board, list, table, calendar, timeline, notes, activity
    ===================================================================== */
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
@@ -9,6 +9,7 @@ import { avStack, empty, pIcon } from '../ui/helpers.js';
 import { applyView, groupTasks, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { page404, stateDenied } from './errors.js';
+import { projNotes } from '../views/project-notes.js';
 import { projActivity, projOverview } from '../views/project-overview.js';
 import { boardHtml } from '../views/board.js';
 import { tableHtml } from '../views/table.js';
@@ -22,6 +23,7 @@ export const PTABS = [
   ['table', 'Table', 'table-2'],
   ['calendar', 'Calendar', 'calendar'],
   ['timeline', 'Timeline', 'chart-gantt'],
+  ['notes', 'Notes', 'notebook-pen'],
   ['activity', 'Activity', 'activity'],
 ];
 
@@ -46,6 +48,7 @@ export function pageProject() {
       body = taskViewBody(sv.type, applyView(ts, viewOf(k)), k, p);
     }
   } else if (tab === 'overview') body = projOverview(p);
+  else if (tab === 'notes') body = projNotes(p);
   else if (tab === 'activity') body = projActivity(p);
   else body = taskViewBody(tab, applyView(ts, viewOf(key)), key, p);
 
