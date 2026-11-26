@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { queueTasks } from './eligibility.js';
 import { readClaims, runClaimTick, withClaimLock, writeClaims } from './claims.js';
 
 async function fixture(t) {
@@ -52,7 +53,8 @@ test('interrupted workspace preparation retries against the stable task ID and l
   assert.equal((await readClaims(file)).t1.prepared, true);
 });
 
-test('a concurrent tick cannot acquire the claims lock', async t => {
+const flockMissing = spawnSync('flock', ['--version']).error?.code === 'ENOENT';
+test('a concurrent tick cannot acquire the claims lock', { skip: flockMissing && 'requires util-linux flock, which is not bundled with macOS' }, async t => {
   const file = await fixture(t);
   await withClaimLock(file, async () => {
     assert.equal(await withClaimLock(file, () => assert.fail('lock acquired twice')), undefined);
@@ -88,7 +90,9 @@ for (let i = 1; i < phases.length; i++) {
         },
       },
     };
-    const tick = () => runClaimTick(file, { tasks: [task], stages });
+    // Exercise real /proc worker identity on Linux. Elsewhere the child exit event supplies liveness for the phase tests.
+    const identifyWorker = process.platform === 'linux' ? undefined : () => (worker.signalCode === null ? 'test-worker' : null);
+    const tick = () => runClaimTick(file, { tasks: [task], stages, identifyWorker });
     await tick();
     stages[to].start = () => assert.fail('launched twice');
     stages[to].recover = () => assert.fail('recovered while worker was alive');
@@ -98,7 +102,7 @@ for (let i = 1; i < phases.length; i++) {
     await exited;
     stages[to].recover = () => ({ worktree: '/worktree' });
     await tick();
-    assert.deepEqual((await readClaims(file)).t1, { ...claim, phase: to, worktree: '/worktree' });
+    assert.deepEqual((await readClaims(file)).t1, { ...claim, phase: to, worktree: '/worktree', workerIdentity: null });
   });
 }
 
@@ -110,7 +114,7 @@ test('an armed launch with no saved PID or recovery evidence fails once and leav
   const tick = () =>
     runClaimTick(file, {
       tasks: [task],
-      queue: async () => [task],
+      queue: async () => [],
       stages: { implementing: { start: () => assert.fail('relaunched ambiguous stage') } },
       notify: notice => notices.push(notice),
     });
@@ -120,4 +124,53 @@ test('an armed launch with no saved PID or recovery evidence fails once and leav
   assert.equal(notices.length, 1);
   assert.equal(notices[0].type, 'needs');
   assert.match(notices[0].snippet, /implementing/);
+});
+
+for (const phase of ['failed', 'done']) {
+  test(`a ${phase} claim can be picked up when the task is returned to Todo and marked ready`, async t => {
+    const file = await fixture(t);
+    const current = { ...task, status: phase === 'done' ? 'done' : 'progress', labels: ['agent-ready'], project: 'p1' };
+    const data = { tasks: [current], projects: [{ id: 'p1', key: 'GR', agentPickup: true, repo: 'owner/repo' }] };
+    const config = { GR: { repo: 'owner/repo' } };
+    const prepare = (_task, claim) => {
+      assert.notEqual(claim.runId, 'first-run');
+    };
+    const queue = () => queueTasks(data, config, () => assert.fail('unexpected escalation'));
+    const tick = () => runClaimTick(file, { tasks: data.tasks, queue, prepare });
+    await writeClaims(file, {
+      [task.id]: { phase, runId: 'first-run', pid: null, worktree: null, startedAt: 1, reviewRound: 0, prepared: true, pending: null },
+    });
+    assert.equal(await tick(), null);
+    current.status = 'todo';
+    current.labels = [];
+    assert.equal(await tick(), null);
+    current.labels = ['agent-ready'];
+    assert.equal((await tick()).phase, 'claimed');
+    assert.notEqual((await readClaims(file))[task.id].runId, 'first-run');
+  });
+}
+
+test('a reused PID does not block recovery of a pending stage', async t => {
+  const file = await fixture(t);
+  await writeClaims(file, {
+    [task.id]: {
+      phase: 'briefed',
+      pending: 'implementing',
+      runId: 'old-run',
+      pid: process.pid,
+      workerIdentity: 'old-worker',
+      worktree: null,
+      startedAt: 1,
+      reviewRound: 0,
+      prepared: true,
+    },
+  });
+  const result = await runClaimTick(file, {
+    tasks: [task],
+    identifyWorker: () => 'new-worker',
+    stages: { implementing: { recover: () => ({ worktree: '/saved' }) } },
+  });
+  assert.equal(result.phase, 'implementing');
+  assert.equal(result.pid, null);
+  assert.equal(result.workerIdentity, null);
 });

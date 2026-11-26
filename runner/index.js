@@ -36,10 +36,10 @@ async function main() {
     const notify = notice => api('/api/notifications', notice);
     await runClaimTick(claims, {
       tasks: data.tasks,
-      async queue(claimedIds) {
+      async queue() {
         const { labels } = await api('/api/labels');
         if (!labels.some(label => sameLabel(label.id, READY_LABEL))) await api('/api/labels', { name: READY_LABEL, color: 'violet' });
-        return queueTasks(data, config, notify, claimedIds);
+        return queueTasks(data, config, notify);
       },
       async prepare(task, claim) {
         const route = `/api/tasks/${encodeURIComponent(task.key)}`;

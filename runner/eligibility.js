@@ -44,12 +44,12 @@ function blocker(task, projects, config) {
   return null;
 }
 
-export async function queueTasks(data, config, notify, claimedIds = new Set()) {
+export async function queueTasks(data, config, notify) {
   const projects = new Map(data.projects.map(project => [project.id, project]));
   const tasks = new Map(data.tasks.map(task => [task.id, task]));
   const queue = [];
   for (const task of data.tasks) {
-    if (claimedIds.has(task.id) || task.archived || task.status !== 'todo' || !(task.labels || []).some(label => sameLabel(label, READY_LABEL))) continue;
+    if (task.archived || task.status !== 'todo' || !(task.labels || []).some(label => sameLabel(label, READY_LABEL))) continue;
     const dependencies = (task.deps || []).map(id => tasks.get(id));
     const missing = dependencies.some(dependency => !dependency);
     if (!missing && dependencies.some(dependency => !['done', 'cancelled'].includes(dependency.status))) continue;
