@@ -42,7 +42,11 @@ export function repoName(text) {
 }
 
 /* A new project, first in the sidebar, with you and its lead as members. Its tasks are numbered from 1. */
-export function addProject(data, { key, name, icon, color, status, team, lead, due, start, desc, repo = null, workspace = 'personal' }, ctx) {
+export function addProject(
+  data,
+  { key, name, icon, color, status, team, lead, due, start, desc, repo = null, workspace = 'personal', agentPickup = false },
+  ctx,
+) {
   let id;
   do id = ctx.newId('p');
   while (data.projects.some(p => p.id === id));
@@ -63,6 +67,7 @@ export function addProject(data, { key, name, icon, color, status, team, lead, d
     desc,
     repo,
     workspace,
+    agentPickup,
     milestones: [],
     last: 0,
   };

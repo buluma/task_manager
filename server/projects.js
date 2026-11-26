@@ -8,8 +8,8 @@ import { WORKSPACES, inWorkspace, isWorkspace } from '../src/core/workspaces.js'
 import { addProjectNote, documentUrl } from '../src/core/project-notes.js';
 import { ApiError, bad, changeCtx, isDate, joinProject } from './tasks.js';
 
-const CREATE = ['name', 'key', 'desc', 'color', 'icon', 'status', 'due', 'lead', 'repo', 'workspace'];
-const EDITABLE = ['name', 'desc', 'color', 'icon', 'status', 'due', 'lead', 'repo', 'workspace', 'archived'];
+const CREATE = ['name', 'key', 'desc', 'color', 'icon', 'status', 'due', 'lead', 'repo', 'workspace', 'agentPickup'];
+const EDITABLE = ['name', 'desc', 'color', 'icon', 'status', 'due', 'lead', 'repo', 'workspace', 'agentPickup', 'archived'];
 
 export function findProject(data, ref) {
   const r = String(ref).toLowerCase();
@@ -79,9 +79,10 @@ function clean(data, input, allowed) {
         if (!isWorkspace(v)) throw bad(`workspace must be one of: ${WORKSPACES.map(w => w.id).join(', ')}`);
         out.workspace = v;
         break;
+      case 'agentPickup':
       case 'archived':
-        if (typeof v !== 'boolean') throw bad('archived must be true or false');
-        out.archived = v;
+        if (typeof v !== 'boolean') throw bad(`${k} must be true or false`);
+        out[k] = v;
         break;
     }
   }
@@ -107,6 +108,7 @@ export function createProject(data, today, input, now) {
       start: today,
       desc: f.desc || '',
       repo: f.repo ?? null,
+      agentPickup: f.agentPickup,
       workspace: f.workspace || 'personal',
     },
     changeCtx(data, now),

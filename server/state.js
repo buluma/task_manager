@@ -150,6 +150,7 @@ export function normalizeState(input) {
       need(repo !== undefined, 'project.repo', 'expected OWNER/NAME or a github.com repository URL');
       p.repo = repo;
     }
+    if (p.agentPickup !== undefined) need(typeof p.agentPickup === 'boolean', 'project.agentPickup', 'expected a boolean');
     date(p.start, 'project.start');
     date(p.due, 'project.due');
     if (p.seq !== undefined) need(Number.isSafeInteger(p.seq) && p.seq >= 0, 'project.seq', 'expected a nonnegative integer');
@@ -204,7 +205,7 @@ export function normalizeState(input) {
     text(e.title, 'event.title');
     date(e.date, 'event.date');
   }
-  for (const n of d.notifs) fields(n, 'notification', ['type', 'text', 'snippet']);
+  for (const n of d.notifs) fields(n, 'notification', ['type', 'text', 'snippet', 'dedupeKey']);
   for (const a of d.activity) fields(a, 'activity', ['verb', 'extra']);
   // Activity, Inbox, saved views and events may outlive a purged task/project or a removed author.
   strings(d.projOrder, 'data.projOrder');

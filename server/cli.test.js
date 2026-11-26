@@ -149,6 +149,10 @@ test('project add, set and rm manage projects; --archived lists the removed ones
   assert.match((await run(['projects', '--workspace', 'work'])).stdout, /WEB/);
   assert.doesNotMatch((await run(['projects', '--workspace', 'personal'])).stdout, /WEB/);
   assert.equal(JSON.parse((await run(['project', 'show', 'web', '--json'])).stdout).repo, null);
+  assert.equal((await run(['project', 'set', 'WEB', '--agent-pickup', 'true'])).code, 0);
+  assert.equal(JSON.parse((await run(['project', 'show', 'WEB', '--json'])).stdout).agentPickup, true);
+  assert.equal((await run(['project', 'set', 'WEB', '--agent-pickup', 'false'])).code, 0);
+  assert.match((await run(['project', 'show', 'WEB'])).stdout, /agent pickup disabled/);
   assert.equal((await run(['project', 'rm', 'WEB'])).code, 0);
   assert.doesNotMatch((await run(['projects'])).stdout, /WEB/);
   assert.match((await run(['projects', '--archived'])).stdout, /WEB\s+Site\s+\[archived\]/);

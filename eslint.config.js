@@ -9,7 +9,7 @@ export default [
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: { ...globals.browser } },
   },
   {
-    files: ['vite.config.js', 'eslint.config.js', 'server/**/*.js', 'bin/**/*.js'],
+    files: ['vite.config.js', 'eslint.config.js', 'server/**/*.js', 'bin/**/*.js', 'runner/**/*.js'],
     languageOptions: { globals: { ...globals.node } },
   },
 ];

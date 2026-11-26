@@ -24,7 +24,7 @@ export function listNotifications(data, params) {
 
 /* `task` (a key) is optional: without it the item is a general message. */
 export function createNotification(data, input, now) {
-  const f = strictBody(input, ['text', 'snippet', 'type', 'task']);
+  const f = strictBody(input, ['text', 'snippet', 'type', 'task', 'dedupeKey']);
   const text = typeof f.text === 'string' ? f.text.trim() : '';
   if (!text) throw bad('text is required');
   if (text.length > MAX_TEXT) throw bad(`text is over ${MAX_TEXT} characters`);
@@ -33,8 +33,17 @@ export function createNotification(data, input, now) {
   const type = f.type ?? 'comment';
   if (!TYPES.includes(type)) throw bad(`type must be one of: ${TYPES.join(', ')}`);
   const t = f.task === undefined ? null : findTask(data, f.task);
-  const n = { id: 'n' + rand(), type, by: actorOf(data), text, snippet: f.snippet || '', at: now, read: false };
+  const { dedupeKey } = f;
+  if (dedupeKey !== undefined && (!t || typeof dedupeKey !== 'string' || !dedupeKey.trim() || dedupeKey.length > 100))
+    throw bad('dedupeKey requires a task and a non-empty string of at most 100 characters');
+  const by = actorOf(data);
+  if (dedupeKey !== undefined) {
+    const previous = data.notifs?.find(n => n.by === by && n.task === t.id && n.type === type && n.dedupeKey === dedupeKey);
+    if (previous) return previous;
+  }
+  const n = { id: 'n' + rand(), type, by, text, snippet: f.snippet || '', at: now, read: false };
   if (t) n.task = t.id;
+  if (dedupeKey !== undefined) n.dedupeKey = dedupeKey;
   (data.notifs ??= []).push(n);
   return n;
 }

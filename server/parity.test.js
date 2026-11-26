@@ -457,6 +457,16 @@ projectCase(
   d => patchProject(d, 'OPS', { repo: 'buluma/ops' }, NOW),
 );
 projectCase(
+  'opting a project into agent pickup',
+  () => {
+    app.A.editProject({ dataset: { id: 'p2' } });
+    const p = S.data.projects.find(x => x.id === 'p2');
+    Object.assign(fields, { '#p-name': { value: p.name }, '#p-desc': { value: p.desc }, '#p-repo': { value: '' }, '#p-agent-pickup': { checked: true } });
+    app.A.submitProject();
+  },
+  d => patchProject(d, 'OPS', { agentPickup: true }, NOW),
+);
+projectCase(
   'changing status from the status menu',
   () => {
     S.ui.pop = { type: 'pstatus', id: 'p2' };
