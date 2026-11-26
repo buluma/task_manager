@@ -21,4 +21,20 @@ The runner saves the claim in `~/.gr8r/runner/claims.json` using the task's stab
 
 To retry a failed task or reopen a finished task for pickup, move it to Todo and ensure it has the `agent-ready` label. The next eligible tick creates a fresh run ID.
 
-This stage of the runner stops after preparing the claim. Agent execution and publishing are subsequent work.
+The scheduled runner currently stops after preparing the claim. The implementation command below takes a reviewed brief directly. Automatic briefing, review, and publishing are subsequent work.
+
+## Implementation sandbox
+
+The implementation code fetches each allowed repository into a runner-owned mirror under `repos/<owner>/<name>`. Each run gets a standalone checkout under `worktrees/<runId>` with independent Git objects and refs. Codex can commit there while the mirror stays outside the sandbox. The checkout is available for review and publishing, which can call the cleanup helper once the run has been published.
+
+Heimdal requires Bubblewrap, a systemd user manager, coreutils `timeout`, system Node for the in-sandbox bridge, and the native Codex binary. If the installation includes a sibling `codex-code-mode-host`, it is also mounted read-only. The sandbox runs in a 4 GiB scope with a 60-minute deadline. Only the checkout is writable on the host. The process gets a disposable home and temporary directory, read-only system binaries and libraries, an isolated network namespace, and a fresh environment. The host-side relay holds the CLIProxyAPI client key and forwards only `POST /v1/responses` for the configured model to Heimdal's CLIProxyAPI at `127.0.0.1:8317`. The sandbox reaches the relay through one private Unix socket. The key and host Codex login stay outside the sandbox.
+
+The implementation must produce a new commit descended from the starting commit and a `report.json` with a `summary` string, a `commands` array of objects with `command` and `result` strings, and an `openQuestions` array of strings. The runner rejects missing, oversized, symlinked or malformed reports.
+
+To run a reviewed brief for an allowlisted project, supply the CLIProxyAPI client key to the host process as `GR8R_RUNNER_CLIPROXYAPI_API_KEY` and run:
+
+```sh
+node runner/implement.js GR8R /absolute/path/to/native/codex gpt-6.2-sol < reviewed-brief.md
+```
+
+The command prints the checkout path and validated commit. Run the isolation, relay and commit smoke tests on Heimdal with `GR8R_TEST_SANDBOX=1 bun test --isolate runner/implementation.test.js runner/inference.test.js`. They use a fixture executable and a simulated upstream.
