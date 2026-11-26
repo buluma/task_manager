@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
-import { constants } from 'node:fs';
+import { constants, writeFileSync } from 'node:fs';
 import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { repoName } from '../src/core/projects.js';
@@ -9,6 +9,8 @@ import { startInferenceRelay } from './inference.js';
 
 const exec = promisify(execFile);
 const MAX_REPORT = 64 * 1024;
+const MAX_LOG_STREAM = 512 * 1024;
+const TRUNCATED_LOG = Buffer.from('\n[Codex output truncated]\n');
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
 
 // The mirror is runner-owned. A standalone Git working tree keeps its writable index, refs and objects
@@ -18,8 +20,18 @@ function worktreePath(dir, runId) {
   return resolve(dir, 'worktrees', runId);
 }
 
+function runLogPath(worktree) {
+  return resolve(worktree, '../../runs', `${basename(worktree)}.log`);
+}
+
 export async function cleanupWorktree(dir, runId) {
-  await rm(worktreePath(dir, runId), { recursive: true, force: true });
+  const worktree = worktreePath(dir, runId);
+  const stat = await lstat(worktree).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  // Recursive chmod leaves symlink targets alone. Do not pass a symlink as the root argument.
+  if (stat?.isDirectory()) await exec('chmod', ['-R', 'u+rwX', '--', worktree]);
+  await rm(worktree, { recursive: true, force: true });
 }
 
 export async function createWorktree(dir, config, runId) {
@@ -56,6 +68,7 @@ export async function createWorktree(dir, config, runId) {
   const files = await git('-C', mirror, 'ls-tree', '-rz', '--name-only', baseCommit);
   if (files.split('\0').some(file => file.split('/').includes('.env'))) throw new Error('The repository tracks a .env file');
   await git('clone', '--no-local', '--no-checkout', '--single-branch', '--branch', config.base, '--', mirror, worktree);
+  // Host Git may touch this checkout only before Codex runs. After that, treat its .git as untrusted.
   await git('-C', worktree, 'remote', 'remove', 'origin');
   await git('-C', worktree, 'checkout', '--detach', baseCommit);
   return { worktree, baseCommit };
@@ -161,14 +174,24 @@ function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } =
 async function verifyCommit(worktree, baseCommit) {
   if (!/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(baseCommit)) throw new Error('Invalid implementation base commit');
   const args = sandbox(worktree, { readOnly: true });
-  const { stdout } = await exec('bwrap', [...args, '/usr/bin/git', 'rev-parse', '--verify', 'HEAD^{commit}'], { timeout: 10_000 });
-  const commit = stdout.trim();
+  const git = async (...cmd) => {
+    try {
+      return (await exec('bwrap', [...args, '/usr/bin/git', '--no-optional-locks', '--no-replace-objects', ...cmd], { timeout: 10_000 })).stdout.trim();
+    } catch {
+      throw new Error(`Git could not verify the implementation checkout (${cmd[0]})`);
+    }
+  };
+  const commit = await git('rev-parse', '--verify', 'HEAD^{commit}');
   if (commit === baseCommit) throw new Error('Implementation did not produce a commit');
   try {
-    await exec('bwrap', [...args, '/usr/bin/git', 'merge-base', '--is-ancestor', baseCommit, commit], { timeout: 10_000 });
+    await git('merge-base', '--is-ancestor', baseCommit, commit);
   } catch {
     throw new Error('Implementation commit does not descend from the selected base');
   }
+  if (await git('log', '--full-history', '--format=%H', `${baseCommit}..${commit}`, '--', 'report.json'))
+    throw new Error('report.json must remain outside the implementation commits');
+  if ((await git('status', '--porcelain=v1', '--untracked-files=all')) !== '?? report.json')
+    throw new Error('Implementation checkout has uncommitted changes other than report.json, or report.json is ignored');
   return commit;
 }
 
@@ -192,6 +215,9 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
   const command = relay
     ? ['/usr/bin/node', '/runner/bridge.mjs', relay.model]
     : ['/runner/codex', 'exec', '--ignore-user-config', '--ephemeral', '--dangerously-bypass-approvals-and-sandbox', '-'];
+  const logPath = runLogPath(worktree);
+  await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
+  const log = await open(logPath, 'wx', 0o600);
   const child = spawn(
     'systemd-run',
     [
@@ -207,12 +233,30 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
       ...sandbox(worktree, { codexBin: binary, codeModeHost, relay }),
       ...command,
     ],
-    { stdio: ['pipe', 'ignore', 'ignore'] },
+    { stdio: ['pipe', 'pipe', 'pipe'] },
   );
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));
   });
+  let logError;
+  const capture = () => {
+    // Each stream has its own budget so flooding stdout cannot crowd out stderr.
+    let remaining = MAX_LOG_STREAM - TRUNCATED_LOG.length;
+    return chunk => {
+      if (remaining < 0 || logError) return;
+      try {
+        if (chunk.length) writeFileSync(log.fd, chunk.subarray(0, remaining));
+        remaining -= chunk.length;
+        if (remaining < 0) writeFileSync(log.fd, TRUNCATED_LOG);
+      } catch (error) {
+        logError = error;
+        child.kill();
+      }
+    };
+  };
+  child.stdout.on('data', capture());
+  child.stderr.on('data', capture());
   // Observe spawn errors while waiting for the durable checkpoint.
   completion.catch(() => {});
   child.stdin.on('error', () => {}); // An early worker exit is reported through its exit status.
@@ -228,15 +272,22 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
       ].join('\n'),
     );
     const { code, signal } = await completion;
-    if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}`);
+    if (logError) throw logError;
+    if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
   } catch (error) {
     child.kill();
     await completion.catch(() => {});
     throw error;
+  } finally {
+    await log.close();
   }
-  const report = await readReport(worktree);
-  const commit = await verifyCommit(worktree, baseCommit);
-  return { worktree, commit, report };
+  try {
+    const report = await readReport(worktree);
+    const commit = await verifyCommit(worktree, baseCommit);
+    return { worktree, commit, report };
+  } catch (error) {
+    throw new Error(`${error.message}. See ${logPath}`, { cause: error });
+  }
 }
 
 export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint }) {
@@ -245,7 +296,7 @@ export async function runImplementation({ dir, config, runId, apiKey, model, cod
     const checkout = await createWorktree(dir, config, runId);
     return await runCodex({ ...checkout, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint });
   } catch (error) {
-    if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}`);
+    if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);
     throw error;
   } finally {
     await relay.close();

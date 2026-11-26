@@ -7,6 +7,12 @@ import { pipeline } from 'node:stream/promises';
 
 const ENDPOINT = 'http://127.0.0.1:8317/v1/responses';
 const MAX_REQUEST = 8 * 1024 * 1024;
+const REQUEST_LIMIT = 64;
+const RESPONSE_FIELDS = ['model', 'input', 'instructions', 'tools', 'tool_choice', 'parallel_tool_calls', 'stream', 'reasoning', 'text'];
+
+const localTool = tool => ['function', 'custom'].includes(tool?.type);
+const localTools = tools =>
+  Array.isArray(tools) && tools.every(tool => localTool(tool) || (tool?.type === 'namespace' && Array.isArray(tool.tools) && tool.tools.every(localTool)));
 
 function errorResponse(res, status, message) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -35,6 +41,7 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-inference-'));
   const socket = join(dir, 'inference.sock');
   let upstreamStatus = null;
+  let requests = 0;
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/responses') return errorResponse(res, 404, 'Only POST /v1/responses is available');
     const abort = new AbortController();
@@ -42,14 +49,22 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
     try {
       const body = await requestBody(req);
       if (!body || body.model !== model) return errorResponse(res, 400, 'The request must use the configured model');
-      if (body.tools !== undefined && (!Array.isArray(body.tools) || body.tools.some(tool => !['function', 'custom'].includes(tool?.type))))
+      const input = Array.isArray(body.input) ? body.input : [];
+      if (input.some(item => item?.type === 'item_reference')) return errorResponse(res, 400, 'Stored input references are unavailable');
+      if ((body.tools !== undefined && !localTools(body.tools)) || input.some(item => item?.type === 'additional_tools' && !localTools(item.tools)))
         return errorResponse(res, 400, 'Only local function and custom tools are available');
+      if (requests >= REQUEST_LIMIT) return errorResponse(res, 429, 'Inference request limit reached for this run');
+      requests++;
+      const payload = { store: false };
+      for (const field of RESPONSE_FIELDS) if (Object.hasOwn(body, field)) payload[field] = body[field];
+      // Codex uses encrypted reasoning to carry its own context while store is false.
+      if (Array.isArray(body.include) && body.include.includes('reasoning.encrypted_content')) payload.include = ['reasoning.encrypted_content'];
       // Keep authentication and forwarding policy on the host. Do not forward caller headers or upstream error bodies.
       const upstream = await fetchUpstream(ENDPOINT, {
         method: 'POST',
         redirect: 'error',
         headers: { 'x-api-key': apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, store: false }),
+        body: JSON.stringify(payload),
         signal: abort.signal,
       });
       upstreamStatus = upstream.ok ? null : upstream.status;

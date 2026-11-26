@@ -23,7 +23,13 @@ test('relay streams the fixed Responses endpoint with host-side authorization', 
       assert.equal(url, 'http://127.0.0.1:8317/v1/responses');
       assert.equal(options.headers['x-api-key'], 'fixture-key');
       assert.equal(options.redirect, 'error');
-      assert.deepEqual(JSON.parse(options.body), { model: 'fixture-model', input: 'Hello', store: false, stream: true });
+      assert.deepEqual(JSON.parse(options.body), {
+        model: 'fixture-model',
+        input: 'Hello',
+        store: false,
+        stream: true,
+        include: ['reasoning.encrypted_content'],
+      });
       return new Response('data: example\n\n', { headers: { 'content-type': 'text/event-stream', 'set-cookie': 'private' } });
     },
   });
@@ -32,7 +38,18 @@ test('relay streams the fixed Responses endpoint with host-side authorization', 
     relay.socket,
     'POST',
     '/v1/responses',
-    { model: 'fixture-model', input: 'Hello', store: true, stream: true },
+    {
+      model: 'fixture-model',
+      input: 'Hello',
+      store: true,
+      stream: true,
+      include: ['reasoning.encrypted_content', 'message.output_text.logprobs'],
+      previous_response_id: 'shared-session',
+      conversation: 'shared-conversation',
+      prompt: { id: 'shared-prompt' },
+      background: true,
+      client_metadata: { thread_id: 'shared-thread' },
+    },
     { authorization: 'untrusted' },
   );
   assert.equal(result.status, 200);
@@ -62,4 +79,34 @@ test('relay blocks other routes, models, hosted tools and upstream error details
   assert.doesNotMatch(result.text, /private details/);
   assert.equal(calls, 1);
   assert.equal(relay.upstreamStatus, 401);
+});
+
+test('relay permits local namespace tools and rejects hosted nested tools and stored item references', async t => {
+  const relay = await startInferenceRelay({ apiKey: 'fixture-key', model: 'fixture-model', fetchUpstream: async () => new Response('ok') });
+  t.after(relay.close);
+  const tools = type => [{ type: 'additional_tools', tools: [{ type: 'namespace', tools: [{ type }] }] }];
+  const responses = input => send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model', input });
+  assert.equal((await responses(tools('function'))).status, 200);
+  assert.equal((await responses(tools('mcp'))).status, 400);
+  assert.equal((await responses([{ type: 'item_reference', id: 'shared-item' }])).status, 400);
+});
+
+test('relay stops forwarding after its per-run request budget', async t => {
+  let forwarded = 0;
+  const relay = await startInferenceRelay({
+    apiKey: 'fixture-key',
+    model: 'fixture-model',
+    async fetchUpstream() {
+      forwarded++;
+      return new Response('ok');
+    },
+  });
+  t.after(relay.close);
+  for (let i = 0; i < 64; i++) {
+    assert.equal((await send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model' })).status, 200);
+  }
+  const over = await send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model' });
+  assert.equal(over.status, 429);
+  assert.match(over.text, /request limit/);
+  assert.equal(forwarded, 64);
 });

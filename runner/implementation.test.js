@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -37,7 +37,15 @@ test('each checkout has independent Git metadata and its own worktree', async t 
   assert.ok(secondGit.startsWith(second.worktree + '/'));
   await assert.rejects(createWorktree(dir, config, 'first'), /exists/);
   await assert.rejects(createWorktree(dir, { ...config, repo: '../project' }, 'escape'), /repository/);
+  const restricted = join(first.worktree, 'restricted');
+  await mkdir(restricted);
+  await writeFile(join(restricted, 'fixture'), 'remove me');
+  await chmod(restricted, 0);
+  const outside = join(dir, 'outside');
+  await mkdir(outside, { mode: 0o500 });
+  await symlink(outside, join(first.worktree, 'outside-link'));
   await cleanupWorktree(dir, 'first');
+  assert.equal((await stat(outside)).mode & 0o777, 0o500);
   await assert.rejects(readFile(join(first.worktree, 'hello.txt')), { code: 'ENOENT' });
   assert.equal(await git(second.worktree, 'rev-parse', 'HEAD'), initial);
 });
@@ -99,6 +107,10 @@ test "$(curl -fsS --max-time 3 --json '{"model":"fixture-model","input":"hello"}
 printf 'updated\\n' > hello.txt
 git add hello.txt
 git commit -qm 'Update greeting'
+printf '%s\n' 'fixture stdout'
+printf '%s\n' 'fixture stderr' >&2
+# Bun's child pipes can be nonblocking. Make the large fixture write wait for the reader.
+python3 -c 'import os, sys; os.set_blocking(1, True); sys.stdout.buffer.write(b"x" * 1200000)'
 printf '%s' '{"summary":"Updated greeting","commands":[{"command":"git commit","result":"passed"}],"openQuestions":[]}' > report.json
 `,
     );
@@ -123,5 +135,42 @@ printf '%s' '{"summary":"Updated greeting","commands":[{"command":"git commit","
     assert.equal(result.report.summary, 'Updated greeting');
     assert.notEqual(result.commit, baseCommit);
     assert.equal(await readFile(outside, 'utf8'), 'host-only');
+    const logfile = join(dir, 'runs', 'smoke.log');
+    const log = await readFile(logfile, 'utf8');
+    assert.match(log, /fixture stdout/);
+    assert.match(log, /fixture stderr/);
+    assert.match(log, /truncated/);
+    assert.equal((await stat(logfile)).mode & 0o777, 0o600);
+    assert.ok((await stat(logfile)).size <= 1024 * 1024);
   },
 );
+
+for (const [name, command, message] of [
+  ['uncommitted changes', 'printf dirty > hello.txt', /uncommitted changes/],
+  ['a committed report', 'git add report.json && git commit -qm report', /report.json must remain outside/],
+  [
+    'a report committed then removed',
+    'git add report.json && git commit -qm report && git rm report.json && git commit -qm remove && git show HEAD~1:report.json > report.json',
+    /report.json must remain outside/,
+  ],
+]) {
+  test(`implementation rejects ${name}`, { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope and Bubblewrap' }, async t => {
+    const { dir, config } = await fixture(t);
+    const checkout = await createWorktree(dir, config, 'reject');
+    const codexBin = join(dir, 'fixture-codex');
+    await writeFile(
+      codexBin,
+      `#!/usr/bin/sh
+set -eu
+cat >/dev/null
+printf updated > hello.txt
+git add hello.txt
+git commit -qm update
+printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > report.json
+${command}
+`,
+      { mode: 0o700 },
+    );
+    await assert.rejects(runCodex({ ...checkout, brief: 'Change the greeting.', codexBin }), message);
+  });
+}
