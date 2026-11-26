@@ -38,8 +38,8 @@ const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http
   file prune [--apply]           list uploaded images nothing points to (older than 7 days, in no backup); --apply deletes them
   projects [--archived] [--workspace personal|work]
   project show KEY
-  project add NAME [--key KEY] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE] [--lead MEMBER] [--repo OWNER/NAME] [--workspace personal|work]
-  project set KEY [--name N] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE|none] [--lead MEMBER] [--repo OWNER/NAME|none] [--workspace personal|work]
+  project add NAME [--key KEY] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE] [--lead MEMBER] [--repo OWNER/NAME] [--workspace personal|work] [--agent-pickup true|false]
+  project set KEY [--name N] [--desc TEXT] [--color C] [--icon I] [--status S] [--due DATE|none] [--lead MEMBER] [--repo OWNER/NAME|none] [--workspace personal|work] [--agent-pickup true|false]
   project rm KEY      archive          project restore KEY    bring it back
   project rm KEY --purge    delete an archived project and its tasks for good
   notify TEXT [--task KEY] [--snippet TEXT] [--type needs|comment|update|mention|assign]   raise an Inbox item (use with --as; needs = asking for you)
@@ -95,6 +95,7 @@ const OPTIONS = {
   icon: { type: 'string' },
   lead: { type: 'string' },
   repo: { type: 'string' },
+  'agent-pickup': { type: 'string' },
   workspace: { type: 'string' },
   weight: { type: 'string' },
   id: { type: 'string' },
@@ -437,7 +438,15 @@ async function main(argv) {
         if (args.length !== 1) throw new CliError(`project ${sub} needs exactly one project key`);
         return encodeURIComponent(args[0]);
       };
-      const body = () => fields(v, ['name', 'desc', 'status', 'color', 'icon', 'due', 'lead', 'repo', 'workspace']);
+      const body = () => {
+        const patch = fields(v, ['name', 'desc', 'status', 'color', 'icon', 'due', 'lead', 'repo', 'workspace']);
+        const pickup = v['agent-pickup'];
+        if (pickup !== undefined) {
+          if (!['true', 'false'].includes(pickup)) throw new CliError('--agent-pickup needs true or false');
+          patch.agentPickup = pickup === 'true';
+        }
+        return patch;
+      };
       switch (sub) {
         case 'show': {
           const { project } = await api('GET', `/api/projects/${one()}`);
@@ -447,6 +456,7 @@ async function main(argv) {
               projectRow(project),
               `workspace ${project.workspace || 'personal'}`,
               project.repo && `repo      ${project.repo}`,
+              `agent pickup ${project.agentPickup === true ? 'enabled' : 'disabled'}`,
               project.desc && `\n${project.desc}`,
             ]
               .filter(Boolean)

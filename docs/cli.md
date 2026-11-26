@@ -66,6 +66,8 @@ Accepted values:
 | `project restore KEY`                   | bring an archived project back                                                                                                                        |
 | `project rm KEY --purge`                | delete an archived project with its tasks, comments and activity for good                                                                             |
 
+`project add` and `project set` accept `--agent-pickup true` or `--agent-pickup false`. Pickup defaults to disabled and requires a matching [runner allowlist](runner.md).
+
 Project status is `planning`, `active`, `risk`, `hold` or `complete`. Colours are `indigo`, `blue`, `violet`, `teal`, `rose`, `amber`, `green` and `slate`.
 
 ## Members, teams and milestones

@@ -50,6 +50,7 @@ test('addProject keys the project, starts its task counter at 0, puts it first a
       desc: '',
       repo: null,
       workspace: 'personal',
+      agentPickup: false,
       milestones: [],
       last: 0,
     },

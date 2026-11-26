@@ -1202,6 +1202,7 @@ A.newProject = () => {
     name: '',
     desc: '',
     repo: '',
+    agentPickup: false,
     workspace: isWorkspace(S.ui.workspace) ? S.ui.workspace : 'personal',
     icon: 'folder',
     color: 'indigo',
@@ -1221,6 +1222,7 @@ A.editProject = el => {
     name: p.name,
     desc: p.desc,
     repo: p.repo || '',
+    agentPickup: p.agentPickup === true,
     workspace: workspaceOf(p),
     icon: p.icon,
     color: p.color,
@@ -1233,7 +1235,7 @@ A.editProject = el => {
   openModal({ type: 'project', edit: p.id });
 };
 IN.pform = el => {
-  S.ui.pform[el.dataset.f] = el.value;
+  S.ui.pform[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
   if (el.dataset.f === 'name' && S.ui.errors.pname && el.value.trim()) {
     S.ui.errors.pname = null;
     render();
@@ -1250,7 +1252,17 @@ A.pformSet = el => {
 /* The app's defaults for a new project: planning, due in a month, starting today. */
 export function createProject(f, tmplId) {
   const fields = { name: f.name, icon: f.icon, color: f.color, status: 'planning', team: f.team, lead: f.lead, due: f.due || dOff(30), start: dOff(0) };
-  const p = addProject(D(), { ...fields, desc: f.desc || 'No description yet.', repo: repoName(f.repo) ?? null, workspace: f.workspace || 'personal' }, asMe());
+  const p = addProject(
+    D(),
+    {
+      ...fields,
+      desc: f.desc || 'No description yet.',
+      repo: repoName(f.repo) ?? null,
+      agentPickup: f.agentPickup === true,
+      workspace: f.workspace || 'personal',
+    },
+    asMe(),
+  );
   const tm = TEMPLATES.find(t => t.id === tmplId);
   (tm?.tasks || []).forEach((title, i) =>
     createTask({
@@ -1271,6 +1283,7 @@ A.submitProject = () => {
   f.name = ($('#p-name')?.value || '').trim();
   f.desc = $('#p-desc')?.value || '';
   f.repo = $('#p-repo')?.value || '';
+  f.agentPickup = $('#p-agent-pickup')?.checked === true;
   if (!f.name) {
     S.ui.errors.pname = 'Give the project a name';
     render();
@@ -1288,6 +1301,7 @@ A.submitProject = () => {
   if (m.edit) {
     const p = proj(m.edit);
     const patch = { name: f.name, desc: f.desc, icon: f.icon, color: f.color, team: f.team, lead: f.lead, due: f.due, repo, workspace: f.workspace };
+    if (f.agentPickup || p.agentPickup !== undefined) patch.agentPickup = f.agentPickup;
     // a project made before repos or workspaces has no field until one is set
     if (repo === null && p.repo === undefined) delete patch.repo;
     if (f.workspace === workspaceOf(p) && p.workspace === undefined) delete patch.workspace;
@@ -1314,7 +1328,7 @@ A.dupProject = el => {
   S.ui.pop = null;
   let n;
   mutate(() => {
-    n = createProject({ ...p, name: p.name + ' copy' }, 'blank');
+    n = createProject({ ...p, name: p.name + ' copy', agentPickup: false }, 'blank');
     tasksOf(p.id).forEach(t => createTask({ ...JSON.parse(JSON.stringify(t)), id: uid('t'), key: undefined, project: n.id, status: 'todo' }));
   });
   toast(`Duplicated ${p.name}`, { action: 'Open', onAction: () => go('project', { id: n.id }) });

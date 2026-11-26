@@ -98,6 +98,19 @@ test('POST /api/notifications lets an agent flag a task or send a general messag
   assert.equal(notifs().length, 2);
 });
 
+test('concurrent notification retries persist one Inbox item for a task', async () => {
+  await task();
+  const flag = { task: 'gr-1', text: 'Confirm the repository', type: 'needs', dedupeKey: 'runner-eligibility' };
+  const replies = await Promise.all([call('POST', '/api/notifications', flag, 'Claude'), call('POST', '/api/notifications', flag, 'Claude')]);
+  assert.ok(replies.every(reply => reply.status === 201));
+  const [saved] = notifs();
+  assert.equal(notifs().length, 1);
+  assert.deepEqual(
+    replies.map(reply => reply.body.notification.id),
+    [saved.id, saved.id],
+  );
+});
+
 test('POST /api/notifications rejects bad input without changing anything', async () => {
   await task();
   const rev = JSON.parse(fs.readFileSync(dataFile, 'utf8')).rev;

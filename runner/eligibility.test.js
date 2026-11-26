@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile, chmod } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { readConfig, queueTasks } from './eligibility.js';
+import { createNotification } from '../server/notifications.js';
+
+const config = { OPS: { repo: 'owner/ops', clone: 'https://github.com/owner/ops.git', base: 'main', test: 'bun run test' } };
+const project = { id: 'p1', key: 'OPS', repo: 'Owner/Ops', agentPickup: true };
+const task = { id: 't1', key: 'OPS-1', project: 'p1', status: 'todo', labels: ['Agent-ready'], deps: [] };
+const dependency = { ...task, id: 't2', key: 'OPS-2', labels: [] };
+
+test('config must be private and contain complete project entries', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'gr8r-runner-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const file = join(dir, 'config.json');
+  await writeFile(file, JSON.stringify(config), { mode: 0o600 });
+  assert.deepEqual(await readConfig(file), config);
+  await chmod(file, 0o640);
+  await assert.rejects(readConfig(file), /group or world/);
+  await chmod(file, 0o600);
+  await writeFile(file, JSON.stringify({ OPS: { repo: 'owner/ops' } }));
+  await assert.rejects(readConfig(file), /OPS/);
+});
+
+for (const [name, patch, projectPatch, cfg] of [
+  ['unmarked', { labels: [] }],
+  ['backlog', { status: 'backlog' }],
+  ['closed', { status: 'done' }],
+  ['archived', { archived: true }],
+  ['dependency open', { deps: ['t2'] }],
+  ['dependency missing', { deps: ['missing'] }],
+  ['project archived', {}, { archived: true }],
+  ['project has not opted in', {}, { agentPickup: undefined }],
+  ['project missing a repo', {}, { repo: null }],
+  ['project repo differs', {}, { repo: 'owner/other' }],
+  ['project absent from config', {}, {}, {}],
+]) {
+  test(name + ' stays outside the pickup queue', async () => {
+    const notices = [];
+    const data = { projects: [{ ...project, ...projectPatch }], tasks: [{ ...task, ...patch }, dependency] };
+    assert.deepEqual(await queueTasks(data, cfg ?? config, notice => notices.push(notice)), []);
+    assert.equal(notices.length, ['unmarked', 'backlog', 'closed', 'archived', 'dependency open'].includes(name) ? 0 : 1);
+  });
+}
+
+for (const status of ['done', 'cancelled']) {
+  test('dependency ' + status + ' allows pickup', async () => {
+    const candidate = { ...task, deps: ['t2'] };
+    const data = { projects: [project], tasks: [candidate, { ...dependency, status }] };
+    assert.deepEqual(await queueTasks(data, config, () => assert.fail('unexpected notice')), [candidate]);
+  });
+}
+
+test('escalation is deduplicated after retries, reading the item and a task key change', async () => {
+  const data = { me: 'm1', actor: 'agent-codex', projects: [{ ...project, agentPickup: false }], tasks: [{ ...task }] };
+  const notify = body => createNotification(data, body, 1);
+  await queueTasks(data, config, notify);
+  data.notifs[0].read = true;
+  data.tasks[0].key = 'OPS-3';
+  await queueTasks(data, config, notify);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].type, 'needs');
+  assert.match(data.notifs[0].snippet, /Enable agent pickup/);
+  assert.equal(data.notifs[0].read, true);
+
+  data.projects[0].agentPickup = true;
+  data.projects[0].repo = 'owner/other';
+  await queueTasks(data, config, notify);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].read, false);
+  assert.match(data.notifs[0].snippet, /runner allowlist/);
+});
