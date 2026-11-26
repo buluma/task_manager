@@ -35,10 +35,7 @@ export async function readConfig(path) {
   return config;
 }
 
-function blocker(task, projects, tasks, config) {
-  if (task.archived) return 'Restore the task before pickup.';
-  if (task.status !== 'todo') return 'Move the task to Todo if it is ready for pickup.';
-  if ((task.deps || []).some(id => !['done', 'cancelled'].includes(tasks.get(id)?.status))) return 'Close or resolve the task’s dependencies before pickup.';
+function blocker(task, projects, config) {
   const project = projects.get(task.project);
   if (!project || project.archived) return 'Move the task to an active project before pickup.';
   if (project.agentPickup !== true) return 'Enable agent pickup in the project settings.';
@@ -52,8 +49,11 @@ export async function queueTasks(data, config, notify) {
   const tasks = new Map(data.tasks.map(task => [task.id, task]));
   const queue = [];
   for (const task of data.tasks) {
-    if (!(task.labels || []).some(label => sameLabel(label, READY_LABEL))) continue;
-    const snippet = blocker(task, projects, tasks, config);
+    if (task.archived || task.status !== 'todo' || !(task.labels || []).some(label => sameLabel(label, READY_LABEL))) continue;
+    const dependencies = (task.deps || []).map(id => tasks.get(id));
+    const missing = dependencies.some(dependency => !dependency);
+    if (!missing && dependencies.some(dependency => !['done', 'cancelled'].includes(dependency.status))) continue;
+    const snippet = missing ? 'Remove or replace the missing task dependency before pickup.' : blocker(task, projects, config);
     if (!snippet) {
       queue.push(task);
       continue;

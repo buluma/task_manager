@@ -37,11 +37,15 @@ export function createNotification(data, input, now) {
   if (dedupeKey !== undefined && (!t || typeof dedupeKey !== 'string' || !dedupeKey.trim() || dedupeKey.length > 100))
     throw bad('dedupeKey requires a task and a non-empty string of at most 100 characters');
   const by = actorOf(data);
+  const snippet = f.snippet || '';
   if (dedupeKey !== undefined) {
     const previous = data.notifs?.find(n => n.by === by && n.task === t.id && n.type === type && n.dedupeKey === dedupeKey);
-    if (previous) return previous;
+    if (previous) {
+      if (previous.snippet !== snippet) Object.assign(previous, { text, snippet, at: now, read: false });
+      return previous;
+    }
   }
-  const n = { id: 'n' + rand(), type, by, text, snippet: f.snippet || '', at: now, read: false };
+  const n = { id: 'n' + rand(), type, by, text, snippet, at: now, read: false };
   if (t) n.task = t.id;
   if (dedupeKey !== undefined) n.dedupeKey = dedupeKey;
   (data.notifs ??= []).push(n);

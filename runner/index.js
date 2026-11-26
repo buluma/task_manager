@@ -14,7 +14,7 @@ async function main() {
   async function api(route, body) {
     const res = await fetch(new URL(route, base), {
       method: body ? 'POST' : 'GET',
-      headers: { authorization: `Bearer ${token}`, 'x-gr8r-agent': 'Codex', ...(body && { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${token}`, 'x-gr8r-agent': 'Runner', ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),

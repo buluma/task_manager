@@ -41,7 +41,7 @@ for (const [name, patch, projectPatch, cfg] of [
     const notices = [];
     const data = { projects: [{ ...project, ...projectPatch }], tasks: [{ ...task, ...patch }, dependency] };
     assert.deepEqual(await queueTasks(data, cfg ?? config, notice => notices.push(notice)), []);
-    assert.equal(notices.length, name === 'unmarked' ? 0 : 1);
+    assert.equal(notices.length, ['unmarked', 'backlog', 'closed', 'archived', 'dependency open'].includes(name) ? 0 : 1);
   });
 }
 
@@ -54,7 +54,7 @@ for (const status of ['done', 'cancelled']) {
 }
 
 test('escalation is deduplicated after retries, reading the item and a task key change', async () => {
-  const data = { me: 'm1', actor: 'agent-codex', projects: [project], tasks: [{ ...task, status: 'backlog' }] };
+  const data = { me: 'm1', actor: 'agent-codex', projects: [{ ...project, agentPickup: false }], tasks: [{ ...task }] };
   const notify = body => createNotification(data, body, 1);
   await queueTasks(data, config, notify);
   data.notifs[0].read = true;
@@ -62,5 +62,13 @@ test('escalation is deduplicated after retries, reading the item and a task key 
   await queueTasks(data, config, notify);
   assert.equal(data.notifs.length, 1);
   assert.equal(data.notifs[0].type, 'needs');
-  assert.match(data.notifs[0].snippet, /Todo/);
+  assert.match(data.notifs[0].snippet, /Enable agent pickup/);
+  assert.equal(data.notifs[0].read, true);
+
+  data.projects[0].agentPickup = true;
+  data.projects[0].repo = 'owner/other';
+  await queueTasks(data, config, notify);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].read, false);
+  assert.match(data.notifs[0].snippet, /runner allowlist/);
 });
