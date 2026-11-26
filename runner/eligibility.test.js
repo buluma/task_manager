@@ -72,3 +72,8 @@ test('escalation is deduplicated after retries, reading the item and a task key 
   assert.equal(data.notifs[0].read, false);
   assert.match(data.notifs[0].snippet, /runner allowlist/);
 });
+
+test('a previously claimed task does not get an eligibility escalation', async () => {
+  const data = { projects: [{ ...project, agentPickup: false }], tasks: [task] };
+  assert.deepEqual(await queueTasks(data, config, () => assert.fail('unexpected notice'), new Set([task.id])), []);
+});
