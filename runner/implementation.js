@@ -34,12 +34,17 @@ export async function cleanupWorktree(dir, runId) {
   await rm(worktree, { recursive: true, force: true });
 }
 
-export async function createWorktree(dir, config, runId) {
-  if (typeof config.repo !== 'string' || !repoName(config.repo) || repoName(config.repo) !== config.repo) throw new Error('Invalid implementation repository');
-  const [owner, name] = config.repo.toLowerCase().split('/');
+export function mirrorPath(dir, repo) {
+  if (typeof repo !== 'string' || !repoName(repo) || repoName(repo) !== repo) throw new Error('Invalid implementation repository');
+  return resolve(dir, 'repos', repo.toLowerCase());
+}
+
+export const commitHash = value => typeof value === 'string' && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(value);
+
+export async function createWorktree(dir, config, runId, startCommit) {
+  if (startCommit !== undefined && !commitHash(startCommit)) throw new Error('Invalid revision commit');
   dir = resolve(dir);
-  const mirrors = join(dir, 'repos', owner);
-  const mirror = join(mirrors, name);
+  const mirror = mirrorPath(dir, config.repo);
   const runs = join(dir, 'worktrees');
   const worktree = worktreePath(dir, runId);
   const base = `refs/heads/${config.base}`;
@@ -51,7 +56,7 @@ export async function createWorktree(dir, config, runId) {
     }
   };
   await git('check-ref-format', base);
-  await mkdir(mirrors, { recursive: true, mode: 0o700 });
+  await mkdir(dirname(mirror), { recursive: true, mode: 0o700 });
   await mkdir(runs, { recursive: true, mode: 0o700 });
   await mkdir(worktree, { mode: 0o700 });
   const existing = await lstat(mirror).catch(error => {
@@ -60,17 +65,20 @@ export async function createWorktree(dir, config, runId) {
   if (existing) {
     if (!existing.isDirectory() || (await git('-C', mirror, 'remote', 'get-url', 'origin')).trimEnd() !== config.clone)
       throw new Error('Implementation mirror origin differs from the allowlist');
-    await git('-C', mirror, 'remote', 'update', '--prune', 'origin');
+    if (!startCommit) await git('-C', mirror, 'remote', 'update', '--prune', 'origin');
   } else {
+    if (startCommit) throw new Error('The trusted mirror for this revision is missing');
     await git('clone', '--mirror', '--', config.clone, mirror);
   }
-  const baseCommit = (await git('-C', mirror, 'rev-parse', '--verify', '--end-of-options', `${base}^{commit}`)).trim();
+  const baseCommit = (await git('-C', mirror, 'rev-parse', '--verify', '--end-of-options', `${startCommit || base}^{commit}`)).trim();
   const files = await git('-C', mirror, 'ls-tree', '-rz', '--name-only', baseCommit);
   if (files.split('\0').some(file => file.split('/').includes('.env'))) throw new Error('The repository tracks a .env file');
   await git('clone', '--no-local', '--no-checkout', '--single-branch', '--branch', config.base, '--', mirror, worktree);
   // Host Git may touch this checkout only before Codex runs. After that, treat its .git as untrusted.
+  if (startCommit) await git('-C', worktree, 'fetch', '--no-tags', '--', mirror, baseCommit);
   await git('-C', worktree, 'remote', 'remove', 'origin');
-  await git('-C', worktree, 'checkout', '--detach', baseCommit);
+  if (startCommit) await checkoutImportedCommit(worktree, baseCommit);
+  else await git('-C', worktree, 'checkout', '--detach', baseCommit);
   return { worktree, baseCommit };
 }
 
@@ -103,7 +111,7 @@ export async function readReport(worktree) {
   return { summary: report.summary, commands: report.commands.map(({ command, result }) => ({ command, result })), openQuestions: report.openQuestions };
 }
 
-function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } = {}) {
+export function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } = {}) {
   return [
     '--unshare-all',
     '--unshare-user',
@@ -171,8 +179,18 @@ function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } =
   ];
 }
 
+export async function checkoutImportedCommit(worktree, commit) {
+  if (!commitHash(commit)) throw new Error('Invalid imported commit');
+  // Checkout can invoke filters named by the candidate's attributes, so keep it in the sandbox.
+  try {
+    await exec('bwrap', [...sandbox(worktree), '/usr/bin/git', 'checkout', '--detach', commit], { timeout: 60_000 });
+  } catch {
+    throw new Error('Could not check out the imported commit in the sandbox');
+  }
+}
+
 async function verifyCommit(worktree, baseCommit) {
-  if (!/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(baseCommit)) throw new Error('Invalid implementation base commit');
+  if (!commitHash(baseCommit)) throw new Error('Invalid implementation base commit');
   const args = sandbox(worktree, { readOnly: true });
   const git = async (...cmd) => {
     try {
@@ -261,7 +279,7 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
   completion.catch(() => {});
   child.stdin.on('error', () => {}); // An early worker exit is reported through its exit status.
   try {
-    if (child.pid) await checkpoint({ pid: child.pid, worktree });
+    if (child.pid) await checkpoint({ pid: child.pid, worktree, baseCommit });
     child.stdin.end(
       [
         'Implement the reviewed brief below in the current checkout.',
@@ -282,18 +300,22 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
     await log.close();
   }
   try {
-    const report = await readReport(worktree);
-    const commit = await verifyCommit(worktree, baseCommit);
-    return { worktree, commit, report };
+    return await validateImplementation(worktree, baseCommit);
   } catch (error) {
     throw new Error(`${error.message}. See ${logPath}`, { cause: error });
   }
 }
 
-export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint }) {
+export async function validateImplementation(worktree, baseCommit) {
+  const report = await readReport(worktree);
+  const commit = await verifyCommit(worktree, baseCommit);
+  return { worktree, baseCommit, commit, report };
+}
+
+export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint, startCommit }) {
   const relay = await startInferenceRelay({ apiKey, model });
   try {
-    const checkout = await createWorktree(dir, config, runId);
+    const checkout = await createWorktree(dir, config, runId, startCommit);
     return await runCodex({ ...checkout, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint });
   } catch (error) {
     if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);

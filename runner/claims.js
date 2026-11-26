@@ -94,7 +94,7 @@ async function linuxWorkerIdentity(pid) {
 
 // The persisted phase is the last completed stage. A pending stage may already have started even when its
 // PID is missing, so only its recovery handler may advance it. An absent result means evidence is missing.
-export async function runClaimTick(file, { tasks = [], queue, prepare, stages = {}, notify, identifyWorker = linuxWorkerIdentity }) {
+export async function runClaimTick(file, { tasks = [], queue, prepare, stages = {}, notify, notifyReview = notify, identifyWorker = linuxWorkerIdentity }) {
   const claims = await readClaims(file);
   let active = Object.entries(claims).find(([, claim]) => !final(claim));
   if (!active) {
@@ -127,8 +127,17 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     return claim;
   }
 
-  async function fail(snippet) {
-    if (task) await notify({ task: task.key, type: 'needs', text: 'Agent run needs recovery', snippet, dedupeKey: claim.runId });
+  async function fail(snippet, reviewEscalation = false) {
+    if (task) {
+      const send = reviewEscalation ? notifyReview : notify;
+      await send({
+        task: task.key,
+        type: 'needs',
+        text: reviewEscalation ? 'Claude needs your input' : 'Agent run needs recovery',
+        snippet,
+        dedupeKey: claim.runId,
+      });
+    }
     return save({ phase: 'failed', pending: null, pid: null, workerIdentity: null, failure: snippet });
   }
 
@@ -142,7 +151,14 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
 
   const phase = claim.pending ?? nextPhase(claim.phase);
   const stage = stages[phase];
-  const complete = patch => save({ ...patch, phase, pending: null, pid: null, workerIdentity: null });
+  const complete = ({ escalate, retry, ...patch }) => {
+    if (escalate) return fail(escalate, true);
+    const settled = { ...patch, phase, pending: null, pid: null, workerIdentity: null };
+    if (retry && phase === 'reviewing') {
+      return save({ ...settled, phase: 'briefed', reviewRound: claim.reviewRound + 1, worktree: null, attemptBase: null });
+    }
+    return save(settled);
+  };
   if (claim.pending) {
     const recovered = await stage?.recover?.(claim, task);
     if (recovered) return complete(recovered);
@@ -152,10 +168,11 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
   await save({ pending: phase });
   const result = await stage.start(
     claim,
-    async ({ pid, worktree, reviewRound }) =>
+    async ({ pid, worktree, baseCommit, reviewRound }) =>
       save({
         ...(pid !== undefined && { pid, workerIdentity: pid === null ? null : await identifyWorker(pid) }),
         ...(worktree !== undefined && { worktree }),
+        ...(baseCommit !== undefined && { attemptBase: baseCommit }),
         ...(reviewRound !== undefined && { reviewRound }),
       }),
     task,

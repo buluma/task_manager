@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
+import { collectReviewEvidence } from './review-evidence.js';
 import { cleanupWorktree, createWorktree, readReport, runCodex } from './implementation.js';
 
 const exec = promisify(execFile);
@@ -174,3 +175,45 @@ ${command}
     await assert.rejects(runCodex({ ...checkout, brief: 'Change the greeting.', codexBin }), message);
   });
 }
+
+test(
+  'review imports the exact commit and tests it in a clean read-only sandbox',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope and Bubblewrap' },
+  async t => {
+    const { dir, config } = await fixture(t);
+    const initial = await createWorktree(dir, config, 'first-attempt');
+    const codexBin = join(dir, 'fixture-codex');
+    await writeFile(
+      codexBin,
+      `#!/usr/bin/sh
+set -eu
+cat >/dev/null
+printf 'updated\\n' > hello.txt
+git add hello.txt
+git commit -qm update
+printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > report.json
+`,
+      { mode: 0o700 },
+    );
+    const proposal = await runCodex({ ...initial, brief: 'Change the greeting.', codexBin });
+    // Deliberately contaminate Codex's checkout after validation. None of this belongs in review.
+    await writeFile(join(initial.worktree, 'hello.txt'), 'uncommitted\n');
+    await writeFile(join(initial.worktree, 'private.txt'), 'not committed\n');
+    const review = await collectReviewEvidence({
+      ...proposal,
+      dir,
+      runId: 'fixture',
+      round: 0,
+      config: { ...config, test: 'test ! -e report.json && test ! -e private.txt && grep -Fx updated hello.txt && ! (touch forbidden) 2>/dev/null' },
+    });
+    assert.equal(review.commit, proposal.commit);
+    assert.equal(review.tests.passed, true);
+    assert.match(review.diff, /^\+updated$/m);
+    assert.doesNotMatch(review.diff, /uncommitted|private.txt/);
+    await assert.rejects(collectReviewEvidence({ ...proposal, commit: 'a'.repeat(40), dir, runId: 'fixture', round: 1, config }), /differs/);
+
+    const revision = await createWorktree(dir, config, 'revision', review.commit);
+    assert.equal(revision.baseCommit, review.commit);
+    assert.equal(await readFile(join(revision.worktree, 'hello.txt'), 'utf8'), 'updated\n');
+  },
+);
