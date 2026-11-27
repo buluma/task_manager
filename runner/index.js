@@ -4,6 +4,7 @@ import { sameLabel } from '../src/core/constants.js';
 import { loadRepoEnv } from '../server/env.js';
 import { runClaimTick, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
+import { createPublishStages, validPublishRepo } from './publish.js';
 import { createClaude, createReviewStages } from './review.js';
 
 async function main() {
@@ -20,11 +21,21 @@ async function main() {
     GR8R_RUNNER_CLAUDE_MODEL: claudeModel,
     GR8R_RUNNER_CODEX_MODEL: codexModel,
     GR8R_RUNNER_CODEX_BIN: codexBin,
+    GR8R_RUNNER_GITHUB_REPO: publishRepo,
+    GR8R_RUNNER_GITHUB_TOKEN: publishToken,
   } = process.env;
   const configured = [apiKey, claudeModel, codexModel, codexBin];
   if (configured.some(Boolean) && !configured.every(Boolean))
     throw new Error('Set the CLIProxyAPI key, Claude model, Codex model and native Codex path together');
   const claude = apiKey ? createClaude({ apiKey, model: claudeModel }) : null;
+  // Only the publisher needs this credential. Keep it out of subprocess environments.
+  delete process.env.GR8R_RUNNER_GITHUB_TOKEN;
+  if (publishRepo || publishToken) {
+    if (!publishRepo || !validPublishRepo(publishRepo) || !publishToken?.trim())
+      throw new Error('Set the runner GitHub repository and its scoped token together');
+    if (!claude || !Object.values(config).some(entry => entry.repo.toLowerCase() === publishRepo.toLowerCase()))
+      throw new Error('Publishing requires an allowlisted GitHub repository and an enabled review loop');
+  }
 
   async function api(route, body, method = body ? 'POST' : 'GET', agent = 'Runner') {
     const res = await fetch(new URL(route, base), {
@@ -48,6 +59,13 @@ async function main() {
     if (claude && !data.members.some(member => member.agent && member.name.toLowerCase() === 'claude'))
       throw new Error('Register Claude as a Gr8r agent before enabling the review loop');
     const notify = notice => api('/api/notifications', notice);
+    function routeFor(task) {
+      const project = data.projects.find(project => project.id === task.project);
+      const entry = project && config[project.key];
+      if (task.archived || project?.archived || project?.agentPickup !== true) return;
+      if (entry && typeof project.repo === 'string' && entry.repo.toLowerCase() === project.repo.toLowerCase())
+        return { projectId: project.id, repo: entry.repo, config: entry };
+    }
     const stages = claude
       ? createReviewStages({
           dir,
@@ -55,15 +73,10 @@ async function main() {
           apiKey,
           codexModel,
           codexBin,
-          routeFor(task) {
-            const project = data.projects.find(project => project.id === task.project);
-            const entry = project && config[project.key];
-            if (task.archived || !['todo', 'progress'].includes(task.status) || project?.archived || project?.agentPickup !== true) return;
-            if (entry && typeof project.repo === 'string' && entry.repo.toLowerCase() === project.repo.toLowerCase())
-              return { projectId: project.id, repo: entry.repo, config: entry };
-          },
+          routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
         })
       : {};
+    if (publishToken) Object.assign(stages, createPublishStages({ dir, repo: publishRepo, token: publishToken, routeFor, api }));
     await runClaimTick(claims, {
       tasks: data.tasks,
       async queue() {
