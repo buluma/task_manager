@@ -131,6 +131,15 @@ test('Claude requests use a tool-free Messages call and parse structured decisio
   assert.deepEqual(await claude.brief(task), brief);
 });
 
+test('a reply cut off at the token limit is an error to retry, not a missing verdict', async () => {
+  const claude = createClaude({
+    model: 'claude-fixture',
+    apiKey: 'fixture-key',
+    fetchUpstream: async () => Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"verdict":"approve","notes":"The diff me' }] }),
+  });
+  await assert.rejects(claude.review({}), /token limit/);
+});
+
 test('a transient briefing or review error retries on the next tick without another implementation', async t => {
   let briefCalls = 0;
   const flaky = () => {

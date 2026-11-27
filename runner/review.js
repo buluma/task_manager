@@ -14,7 +14,8 @@ export function createClaude({ model, apiKey, fetchUpstream = fetch }) {
       method: 'POST',
       redirect: 'error',
       headers: { 'x-api-key': apiKey, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model, max_tokens: 2048, system, messages: [{ role: 'user', content: JSON.stringify(data) }] }),
+      // Hidden reasoning counts against this limit: a short verdict used about 1,900 tokens in the GR8R-123 demo.
+      body: JSON.stringify({ model, max_tokens: 8192, system, messages: [{ role: 'user', content: JSON.stringify(data) }] }),
       signal: AbortSignal.timeout(3 * 60 * 1000),
     });
     if (!response.ok) {
@@ -22,6 +23,8 @@ export function createClaude({ model, apiKey, fetchUpstream = fetch }) {
       throw new Error(`CLIProxyAPI Claude request returned HTTP ${response.status}`);
     }
     const message = await response.json();
+    // A reply cut off mid-JSON is a transient failure for the stage to retry, not Claude declining to answer.
+    if (message.stop_reason === 'max_tokens') throw new Error('Claude stopped at the token limit before finishing its reply');
     const output = message.content
       ?.filter(part => part.type === 'text')
       .map(part => part.text)
