@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants, writeFileSync } from 'node:fs';
-import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -111,7 +112,7 @@ export async function readReport(worktree) {
   return { summary: report.summary, commands: report.commands.map(({ command, result }) => ({ command, result })), openQuestions: report.openQuestions };
 }
 
-export function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } = {}) {
+export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, installOutput, nodeModules, readOnly = false } = {}) {
   return [
     '--unshare-all',
     '--unshare-user',
@@ -151,7 +152,7 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = fa
     '/run/gr8r-home',
     '--setenv',
     'PATH',
-    '/usr/bin:/bin',
+    toolchain ? '/toolchain/bin:/usr/bin:/bin' : '/usr/bin:/bin',
     '--setenv',
     'GIT_CONFIG_NOSYSTEM',
     '1',
@@ -170,6 +171,9 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = fa
     readOnly ? '--ro-bind' : '--bind',
     worktree,
     '/workspace',
+    ...(toolchain ? ['--ro-bind', toolchain.node, '/toolchain/bin/node', '--ro-bind', toolchain.bun, '/toolchain/bin/bun'] : []),
+    ...(nodeModules ? ['--ro-bind', nodeModules, '/workspace/node_modules'] : []),
+    ...(installOutput ? ['--ro-bind', toolchain.cache, '/runner/cache', '--bind', installOutput, '/runner/dependencies'] : []),
     '--chdir',
     '/workspace',
     ...(codexBin ? ['--ro-bind', codexBin, '/runner/codex'] : []),
@@ -177,6 +181,43 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = fa
     ...(relay ? ['--ro-bind', relay.socket, '/runner/inference.sock', '--ro-bind', bridge, '/runner/bridge.mjs'] : []),
     '--',
   ];
+}
+
+export const scopedSandbox = args => ['--user', '--scope', '--quiet', '--property=MemoryMax=4G', '--', 'timeout', '--kill-after=10s', '60m', 'bwrap', ...args];
+
+export async function withToolchain(worktree, toolchain, use) {
+  if (!toolchain) return use({});
+  const paths = {
+    node: await realpath(toolchain.node),
+    bun: await realpath(toolchain.bun),
+    cache: await realpath(toolchain.cache),
+  };
+  if (!(await stat(paths.node)).isFile() || !(await stat(paths.bun)).isFile() || !(await stat(paths.cache)).isDirectory())
+    throw new Error('Runner toolchain needs Node and Bun executables and a Bun cache directory');
+  const dir = await mkdtemp(join(tmpdir(), 'gr8r-dependencies-'));
+  try {
+    // The mountpoint must exist before the read-only checkout is mounted. Refuse tracked or symlinked node_modules.
+    await mkdir(join(worktree, 'node_modules'));
+    const install = [
+      'set -eu',
+      'mkdir /tmp/project',
+      'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
+      'tar -xf /tmp/source.tar -C /tmp/project',
+      'cd /tmp/project',
+      'bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache',
+      'if [ -d node_modules ]; then cp -a node_modules/. /runner/dependencies/; fi',
+    ].join('\n');
+    try {
+      await exec('systemd-run', scopedSandbox([...sandbox(worktree, { readOnly: true, toolchain: paths, installOutput: dir }), '/usr/bin/sh', '-c', install]), {
+        maxBuffer: 1024 * 1024,
+      });
+    } catch {
+      throw new Error('Offline Bun install failed. Check the project lockfile and preseed its runner dependency cache.');
+    }
+    return await use({ toolchain: paths, nodeModules: dir });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function checkoutImportedCommit(worktree, commit) {
@@ -213,7 +254,7 @@ async function verifyCommit(worktree, baseCommit) {
   return commit;
 }
 
-export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, checkpoint = async () => {} }) {
+export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, toolchain, nodeModules, checkpoint = async () => {} }) {
   if (typeof brief !== 'string' || !brief.trim()) throw new Error('Implementation brief is required');
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) throw new Error('An absolute path to the native Codex binary is required');
   if (typeof worktree !== 'string' || !isAbsolute(worktree)) throw new Error('An absolute path to the implementation worktree is required');
@@ -236,23 +277,9 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
   const logPath = runLogPath(worktree);
   await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
   const log = await open(logPath, 'wx', 0o600);
-  const child = spawn(
-    'systemd-run',
-    [
-      '--user',
-      '--scope',
-      '--quiet',
-      '--property=MemoryMax=4G',
-      '--',
-      'timeout',
-      '--kill-after=10s',
-      '60m',
-      'bwrap',
-      ...sandbox(worktree, { codexBin: binary, codeModeHost, relay }),
-      ...command,
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  );
+  const child = spawn('systemd-run', scopedSandbox([...sandbox(worktree, { codexBin: binary, codeModeHost, relay, toolchain, nodeModules }), ...command]), {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));
@@ -316,7 +343,9 @@ export async function runImplementation({ dir, config, runId, apiKey, model, cod
   const relay = await startInferenceRelay({ apiKey, model });
   try {
     const checkout = await createWorktree(dir, config, runId, startCommit);
-    return await runCodex({ ...checkout, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint });
+    return await withToolchain(checkout.worktree, config.toolchain, mounts =>
+      runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint }),
+    );
   } catch (error) {
     if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);
     throw error;

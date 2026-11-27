@@ -2,12 +2,19 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { checkoutImportedCommit, commitHash, mirrorPath, sandbox } from './implementation.js';
+import { checkoutImportedCommit, commitHash, mirrorPath, sandbox, scopedSandbox, withToolchain } from './implementation.js';
+import { captureOutput } from './review-output.js';
 
 const exec = promisify(execFile);
 const MAX_BUNDLE = 16 * 1024 * 1024;
 const MAX_DIFF = 128 * 1024;
 const MAX_TEST_OUTPUT = 64 * 1024;
+
+export class ReviewDiffTooLarge extends Error {
+  constructor(bytes) {
+    super(`Diff too large to review: ${bytes} bytes (limit ${MAX_DIFF}). Split the change before retrying.`);
+  }
+}
 
 const trustedGit = async (repo, ...args) => {
   try {
@@ -58,42 +65,22 @@ export async function collectReviewEvidence({ dir, config, runId, round, baseCom
     await trustedGit(checkout, 'remote', 'remove', 'origin');
     await checkoutImportedCommit(checkout, imported);
     const args = sandbox(checkout, { readOnly: true });
-    let diff;
-    try {
-      ({ stdout: diff } = await exec('bwrap', [...args, '/usr/bin/git', 'diff', '--no-ext-diff', '--no-textconv', '--binary', baseCommit, imported], {
-        timeout: 60_000,
-        maxBuffer: MAX_DIFF,
-      }));
-    } catch {
-      throw new Error('Could not read the bounded review diff');
-    }
-    let tests;
-    try {
-      const { stdout, stderr } = await exec(
+    const diff = await captureOutput(
+      'timeout',
+      ['--kill-after=10s', '60s', 'bwrap', ...args, '/usr/bin/git', 'diff', '--no-ext-diff', '--no-textconv', '--binary', baseCommit, imported],
+      MAX_DIFF,
+    );
+    if (diff.code !== 0) throw new Error('Could not read the review diff');
+    if (diff.bytes > MAX_DIFF) throw new ReviewDiffTooLarge(diff.bytes);
+    const tests = await withToolchain(checkout, config.toolchain, async mounts => {
+      const result = await captureOutput(
         'systemd-run',
-        [
-          '--user',
-          '--scope',
-          '--quiet',
-          '--property=MemoryMax=4G',
-          '--',
-          'timeout',
-          '--kill-after=10s',
-          '60m',
-          'bwrap',
-          ...args,
-          '/usr/bin/sh',
-          '-c',
-          config.test,
-        ],
-        { maxBuffer: MAX_TEST_OUTPUT },
+        scopedSandbox([...sandbox(checkout, { ...mounts, readOnly: true }), '/usr/bin/sh', '-c', config.test]),
+        MAX_TEST_OUTPUT,
       );
-      tests = { passed: true, output: (stdout + stderr).slice(0, MAX_TEST_OUTPUT) };
-    } catch (error) {
-      const output = [error.stdout, error.stderr].filter(Boolean).join('\n').slice(0, MAX_TEST_OUTPUT);
-      tests = { passed: false, output: output || 'Test command did not complete successfully.' };
-    }
-    return { commit: imported, diff, tests };
+      return { passed: result.code === 0, output: result.output || (result.code === 0 ? '' : 'Test command did not complete successfully.') };
+    });
+    return { commit: imported, diff: diff.output, tests };
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

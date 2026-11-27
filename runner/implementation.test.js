@@ -204,10 +204,21 @@ printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > 
       dir,
       runId: 'fixture',
       round: 0,
-      config: { ...config, test: 'test ! -e report.json && test ! -e private.txt && grep -Fx updated hello.txt && ! (touch forbidden) 2>/dev/null' },
+      config: {
+        ...config,
+        test: [
+          'test ! -e report.json && test ! -e private.txt && grep -Fx updated hello.txt && ! (touch forbidden) 2>/dev/null',
+          "python3 -c 'import os, sys; os.set_blocking(1, True); sys.stdout.write(chr(120) * 100000)'",
+          'echo tail-marker',
+        ].join(' && '),
+      },
     });
     assert.equal(review.commit, proposal.commit);
     assert.equal(review.tests.passed, true);
+    assert.match(review.tests.output, /^updated/);
+    assert.match(review.tests.output, /output truncated/);
+    assert.match(review.tests.output, /tail-marker$/m);
+    assert.ok(review.tests.output.length < 66_000);
     assert.match(review.diff, /^\+updated$/m);
     assert.doesNotMatch(review.diff, /uncommitted|private.txt/);
     await assert.rejects(collectReviewEvidence({ ...proposal, commit: 'a'.repeat(40), dir, runId: 'fixture', round: 1, config }), /differs/);

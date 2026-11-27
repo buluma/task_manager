@@ -17,6 +17,9 @@ test('config must be private and contain complete project entries', async t => {
   const file = join(dir, 'config.json');
   await writeFile(file, JSON.stringify(config), { mode: 0o600 });
   assert.deepEqual(await readConfig(file), config);
+  await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, toolchain: { node: 'relative', bun: '/bin/bun', cache: '/cache' } } }));
+  await assert.rejects(readConfig(file), /Invalid runner toolchain/);
+  await writeFile(file, JSON.stringify(config));
   await chmod(file, 0o640);
   await assert.rejects(readConfig(file), /group or world/);
   await chmod(file, 0o600);

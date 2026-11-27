@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runClaimTick } from './claims.js';
+import { ReviewDiffTooLarge } from './review-evidence.js';
 import { createClaude, createReviewStages } from './review.js';
 
 const task = { id: 'task-1', key: 'GR-1', project: 'p1', title: 'Fix greeting', desc: 'Verify the exact greeting' };
@@ -12,7 +13,7 @@ const brief = { verdict: 'proceed', scope: 'Update the greeting', files: ['hello
 const commit = 'a'.repeat(40);
 const base = 'b'.repeat(40);
 
-async function runner(t, { reply = brief, verdicts = [], passed = true } = {}) {
+async function runner(t, { reply = brief, verdicts = [], passed = true, collectError } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
   t.after(() => rm(dir, { recursive: true }));
   const calls = [];
@@ -21,10 +22,12 @@ async function runner(t, { reply = brief, verdicts = [], passed = true } = {}) {
     dir,
     routeFor: () => route,
     claude: {
-      brief: async () => reply,
+      brief: async () => (typeof reply === 'function' ? reply() : reply),
       review: async evidence => {
         calls.push(['review', evidence]);
-        return verdicts.shift();
+        const verdict = verdicts.shift();
+        if (verdict instanceof Error) throw verdict;
+        return verdict;
       },
     },
     implement: async input => {
@@ -34,6 +37,7 @@ async function runner(t, { reply = brief, verdicts = [], passed = true } = {}) {
     },
     collect: async input => {
       calls.push(['test', input]);
+      if (collectError) throw collectError;
       return { commit: input.commit, diff: 'fixture diff', tests: { passed, output: 'fixture test output' } };
     },
   });
@@ -118,8 +122,49 @@ test('Claude requests use a tool-free Messages call and parse structured decisio
       assert.equal(body.tools, undefined);
       assert.match(body.system, /untrusted/);
       assert.equal(JSON.parse(body.messages[0].content).title, task.title);
-      return Response.json({ content: [{ type: 'text', text: JSON.stringify(brief) }] });
+      return Response.json({ content: [{ type: 'text', text: '```json\n' + JSON.stringify(brief) + '\n```' }] });
     },
   });
   assert.deepEqual(await claude.brief(task), brief);
+});
+
+test('a transient briefing or review error retries on the next tick without another implementation', async t => {
+  let briefCalls = 0;
+  const flaky = () => {
+    if (++briefCalls === 1) throw new Error('CLIProxyAPI HTTP 502');
+    return brief;
+  };
+  const { tick, calls, notices } = await runner(t, { reply: flaky, verdicts: [new Error('CLIProxyAPI HTTP 502'), { verdict: 'approve', notes: 'Approved' }] });
+  const waiting = await tick();
+  assert.equal(waiting.pending, 'briefed');
+  assert.match(waiting.retryState.error, /502/);
+  assert.equal((await tick()).phase, 'briefed');
+  assert.equal((await tick()).phase, 'implementing');
+  assert.equal((await tick()).pending, 'reviewing');
+  assert.equal((await tick()).phase, 'reviewing');
+  assert.equal((await tick()).phase, 'approved');
+  assert.equal(calls.filter(([kind]) => kind === 'codex').length, 1);
+  assert.equal(notices.length, 0);
+});
+
+test('the last failure is retained and reported when retry attempts run out', async t => {
+  const { tick, notices } = await runner(t, { verdicts: Array.from({ length: 3 }, () => new Error('CLIProxyAPI HTTP 502')) });
+  await tick();
+  await tick();
+  assert.equal((await tick()).retryState.attempts, 1);
+  assert.equal((await tick()).retryState.attempts, 2);
+  const failed = await tick();
+  assert.equal(failed.phase, 'failed');
+  assert.equal(failed.retryState.attempts, 3);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].snippet, /502/);
+});
+
+test('an oversized diff escalates immediately with its measured size', async t => {
+  const { tick, calls, notices } = await runner(t, { collectError: new ReviewDiffTooLarge(200000) });
+  await tick();
+  await tick();
+  assert.equal((await tick()).phase, 'failed');
+  assert.equal(calls.filter(([kind]) => kind === 'review').length, 0);
+  assert.match(notices[0].snippet, /200000 bytes/);
 });
