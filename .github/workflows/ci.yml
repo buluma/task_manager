@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
 
+# Pull requests can carry code an agent wrote, so the job token can only read the repository.
 permissions:
   contents: read
 
@@ -15,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # Keep the token out of .git/config, where the checked-out code could read it.
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
