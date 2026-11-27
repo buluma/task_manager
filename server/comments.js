@@ -1,6 +1,7 @@
 /* Comments on tasks. Posting, editing and deleting go through src/core/comments.js, as the app's do. Text is plain text, as
    in the app, which escapes and formats it when it renders. */
 import { addComment as postComment, editComment as reword, removeComment } from '../src/core/comments.js';
+import { prLinkIn } from '../src/core/pr-links.js';
 import { ApiError, bad, changeCtx, findTask, notifyOwner } from './tasks.js';
 
 const MAX_TEXT = 20000;
@@ -33,6 +34,31 @@ export function addComment(data, key, input, now) {
   const c = postComment(data, t, text, changeCtx(data, now), { at });
   if (at === undefined) notifyOwner(data, t, 'comment', 'commented on', text.length > 140 ? text.slice(0, 139) + '…' : text, now);
   return c;
+}
+
+const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+export function validatePrLink(input) {
+  if (!input || typeof input.url !== 'string' || !PR_URL.test(input.url) || Object.keys(input).length !== 1)
+    throw bad('expected a GitHub PR url (https://github.com/OWNER/REPO/pull/N)');
+  return input.url;
+}
+
+export function existingPrLink(data, task, url) {
+  const target = prLinkIn(`PR: ${url}`);
+  return (data.comments || []).find(comment => {
+    if (comment.task !== task.id) return false;
+    const linked = prLinkIn(comment.text);
+    return linked && target && linked.repo.toLowerCase() === target.repo.toLowerCase() && linked.number === target.number;
+  });
+}
+
+export function linkPr(data, task, url, now, { notify = true } = {}) {
+  const existing = existingPrLink(data, task, url);
+  if (existing) return { comment: existing, created: false };
+  const text = `PR: ${url}`;
+  const comment = notify ? addComment(data, task.key, { text }, now) : postComment(data, task, text, changeCtx(data, now));
+  return { comment, created: true };
 }
 
 function findComment(data, key, id) {

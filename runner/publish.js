@@ -1,0 +1,182 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { cleanupWorktree, commitHash, mirrorPath } from './implementation.js';
+
+const exec = promisify(execFile);
+export const validPublishRepo = repo => /^[a-z\d](?:[a-z\d-]*[a-z\d])?\/[\w.-]+$/i.test(repo) && !/\/\.+$/.test(repo);
+
+async function git(mirror, args, env) {
+  try {
+    return (await exec('git', ['-C', mirror, '--no-replace-objects', ...args], { env, timeout: 120_000 })).stdout;
+  } catch (error) {
+    // Keep remote text and credentials out of the Inbox. Report the HTTP status when Git supplies it.
+    const status = /The requested URL returned error: ([45]\d{2})/.exec(error.stderr || '')?.[1];
+    throw new Error(`Trusted mirror could not complete ${args[0]}${status ? ` (HTTP ${status})` : ''}`);
+  }
+}
+
+function evidence(value) {
+  // Keep the model's text inside the app renderer's fenced code block.
+  const lines = String(value ?? '')
+    .slice(0, 12_000)
+    .split(/\r\n?|\n/);
+  return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ').slice(0, 1000)), '```'].join('\n');
+}
+
+export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitHub = fetch, execGit = git }) {
+  if (typeof repo !== 'string' || !validPublishRepo(repo) || typeof token !== 'string' || !token.trim())
+    throw new Error('Publishing needs a GitHub repository and a scoped token');
+  repo = repo.toLowerCase();
+  const owner = repo.split('/')[0];
+  const mirror = mirrorPath(dir, repo);
+  const remote = `https://github.com/${repo}.git`;
+  const pulls = `https://api.github.com/repos/${repo}/pulls`;
+
+  async function github(url, body) {
+    const response = await fetchGitHub(url, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        ...(body && { 'content-type': 'application/json' }),
+      },
+      body: body && JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`GitHub ${body ? 'draft creation' : 'PR lookup'} returned HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  async function publish(claim, _checkpoint, task) {
+    const commit = claim.implementation?.commit;
+    const route = routeFor(task);
+    if (
+      claim.phase !== 'approved' ||
+      !commitHash(commit) ||
+      !commitHash(claim.originalBase) ||
+      commit === claim.originalBase ||
+      claim.review?.verdict !== 'approve' ||
+      claim.review.tests?.passed !== true ||
+      claim.review.commit !== commit ||
+      !route ||
+      route.projectId !== claim.routing?.projectId ||
+      route.repo !== claim.routing?.repo ||
+      route.repo.toLowerCase() !== repo ||
+      !['progress', 'review'].includes(task.status) ||
+      !/^[A-Z][A-Z0-9]{1,5}-\d+$/.test(task.key) ||
+      !/^[a-zA-Z0-9-]+$/.test(claim.runId) ||
+      !Number.isSafeInteger(claim.reviewRound) ||
+      claim.reviewRound < 0 ||
+      claim.reviewRound > 2
+    )
+      return { runnerFailure: 'Publishing needs a matching approval, passing tests and unchanged routing to the configured GitHub repository.' };
+
+    const path = `/api/tasks/${encodeURIComponent(task.key)}`;
+    const canAttach = current =>
+      current.id === task.id && !current.archived && current.project === route.projectId && ['progress', 'review'].includes(current.status);
+    if (!canAttach((await api(path)).task)) return { runnerFailure: 'The task changed before publication.' };
+
+    const ref = `refs/gr8r/review/${claim.runId}/${claim.reviewRound}`;
+    if ((await execGit(mirror, ['rev-parse', '--verify', `${ref}^{commit}`])).trim() !== commit)
+      return { runnerFailure: 'The commit in the trusted mirror differs from the approved commit.' };
+    await execGit(mirror, ['merge-base', '--is-ancestor', claim.originalBase, commit]);
+    const githubChanges = await execGit(mirror, ['log', '--full-history', '--format=%H', `${claim.originalBase}..${commit}`, '--', '.github']);
+    if (githubChanges.trim()) return { runnerFailure: 'The implementation changes .github/. A human must publish GitHub configuration changes.' };
+
+    // The stable run suffix lets a retry find the branch even if the task title has changed.
+    const branch = `fix/${task.key}-runner-${claim.runId}`;
+    const base = route.config.base;
+    const marker = `Gr8r run: ${claim.runId}`;
+    const url = pulls + '?' + new URLSearchParams({ state: 'all', head: `${owner}:${branch}`, per_page: '2' });
+    const existing = await github(url);
+    if (!Array.isArray(existing) || existing.length > 1) throw new Error('GitHub returned ambiguous results for the run branch');
+    let pr = existing[0];
+    if (!pr) {
+      const env = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_CONFIG_COUNT: '4',
+        GIT_CONFIG_KEY_0: `http.${remote}.extraHeader`,
+        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+        GIT_CONFIG_KEY_1: 'credential.helper',
+        GIT_CONFIG_VALUE_1: '',
+        GIT_CONFIG_KEY_2: 'http.followRedirects',
+        GIT_CONFIG_VALUE_2: 'false',
+        GIT_CONFIG_KEY_3: 'push.followTags',
+        GIT_CONFIG_VALUE_3: 'false',
+        GIT_ASKPASS: '/usr/bin/false',
+        GIT_TRACE: '0',
+        GIT_TRACE_CURL: '0',
+        GIT_CURL_VERBOSE: '0',
+      };
+      const destination = `refs/heads/${branch}`;
+      const previous = (await execGit(mirror, ['ls-remote', '--refs', '--', remote, destination], env)).trim();
+      if (previous && previous !== `${commit}\t${destination}`) return { runnerFailure: 'The run branch already points at a different commit.' };
+      // Use the canonical URL rather than the mirror's origin remote, whose mirror mode applies to pushes.
+      if (!previous) await execGit(mirror, ['push', '--', remote, `${commit}:${destination}`], env);
+      pr = await github(pulls, {
+        title: `${task.key} ${task.title.replace(/\s+/g, ' ').trim()}`.slice(0, 220),
+        head: branch,
+        base,
+        draft: true,
+        body: `Implements ${task.key}.\n\nClaude approved commit \`${commit}\` after an independent test rerun. Review evidence is on the Gr8r task.\n\n${marker}`,
+      });
+      if (pr.draft !== true) return { runnerFailure: 'GitHub did not create the PR as a draft.' };
+    }
+    if (
+      pr.state !== 'open' ||
+      pr.head?.sha !== commit ||
+      pr.head.ref !== branch ||
+      pr.base?.ref !== base ||
+      pr.head.repo?.full_name?.toLowerCase() !== repo ||
+      pr.base.repo?.full_name?.toLowerCase() !== repo ||
+      !pr.body?.split(/\r?\n/).includes(marker) ||
+      !Number.isSafeInteger(pr.number) ||
+      pr.number < 1 ||
+      pr.html_url?.toLowerCase() !== `https://github.com/${repo}/pull/${pr.number}`
+    )
+      return { runnerFailure: 'The GitHub PR does not match this run, approved commit and base branch.' };
+
+    const commentsPath = path + '/comments';
+    const { task: current } = await api(path);
+    if (!canAttach(current)) return { runnerFailure: 'The task changed before the draft PR and evidence could be attached.' };
+    const { comments } = await api(commentsPath);
+    const comment = async (agent, text) => {
+      if (!comments.some(item => item.text === text)) await api(commentsPath, { text }, 'POST', agent);
+    };
+    const report = claim.implementation.report;
+    const commands = report.commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n');
+    const questions = report.openQuestions.join('\n') || 'None';
+    await api(path + '/pr-link', { url: pr.html_url }, 'POST', 'Runner');
+    await comment(
+      'Codex',
+      `Implementation report for run ${claim.runId} (\`${commit}\`)\n\n${evidence(report.summary + '\n\nCommands and results\n' + commands + '\n\nOpen questions\n' + questions)}`,
+    );
+    await comment(
+      'Claude',
+      `Review for run ${claim.runId} (\`${commit}\`)\n\nVerdict: approve. Independent tests passed.\n\n${evidence(claim.review.notes + '\n\nTest output\n' + claim.review.tests.output)}`,
+    );
+    const { task: beforeMove } = await api(path);
+    if (!canAttach(beforeMove)) return { runnerFailure: 'The task changed before it could be moved to Review.' };
+    if (beforeMove.status === 'progress') await api(path, { status: 'review' }, 'PATCH', 'Runner');
+    const { task: updated } = await api(path);
+    if (updated.id !== task.id || updated.status !== 'review') throw new Error('Could not verify that the task is in Review');
+    return { publication: { url: pr.html_url, branch, commit, repo, base } };
+  }
+
+  return {
+    published: { retryLimit: 3, start: publish },
+    done: {
+      retryLimit: 3,
+      async start(claim) {
+        for (let round = 0; round <= claim.reviewRound; round++) await cleanupWorktree(dir, `${claim.runId}-${round}`);
+        return { worktree: null };
+      },
+    },
+  };
+}
