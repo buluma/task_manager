@@ -94,3 +94,9 @@ test('repoName reads a GitHub repo as owner/name from that, a github.com URL, or
   for (const bad of ['task_manager', 'a/b/c d', 'https://gitlab.com/a/b', 'https://github.com.evil.example/a/b', 'a b/c', '../x'])
     assert.equal(repoName(bad), undefined, bad);
 });
+
+test('repoName ignores query strings and fragments in GitHub URLs', () => {
+  assert.equal(repoName('github.com/owner/repo?tab=readme'), 'owner/repo');
+  assert.equal(repoName('https://github.com/owner/repo#readme'), 'owner/repo');
+  assert.equal(repoName('https://github.com/owner/repo.git?x=1'), 'owner/repo');
+});
