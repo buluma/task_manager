@@ -69,3 +69,23 @@ Publish while the claim is still active. Refreshing the mirror for the next run 
 Set `GR8R_RUNNER_GITHUB_REPO` to the one allowlisted GitHub repository for the pilot, and supply `GR8R_RUNNER_GITHUB_TOKEN` in the runner's host environment. Use a fine-grained token restricted to that repository with Contents and Pull requests read/write permissions. Leave Workflows permission disabled. Before enabling publishing, protect `main` with a GitHub ruleset that requires human review and grants no bypass to the token owner. Configure Actions to default to read-only workflow tokens and disable Actions approval of pull requests. The runner uses its own publishing credential; `GR8R_GITHUB_TOKEN` is for the Gr8r server. With both publishing variables unset, the run stops at Approved.
 
 The runner verifies Claude's approval and passing tests for the exact commit in the trusted mirror, rejects changes to `.github/` anywhere in the implementation history, pushes only that commit to `fix/<KEY>-runner-<runId>`, and opens a draft PR. It attaches the draft link, Codex's implementation report, and Claude's verdict with independent test evidence to the Gr8r task before moving it to Review. On retry it finds the same branch and PR and attaches only missing comments. Merge and Redmine updates stay manual.
+
+## Run the service on Heimdal
+
+Use a separate checkout at `~/.local/share/gr8r-runner` and keep it on merged `main`. Create it with `git clone --branch main https://github.com/buluma/task_manager.git ~/.local/share/gr8r-runner`. Node 22.23.4 lives at `~/.local/opt/node-v22.23.4-linux-arm64`. Run the following from the runner checkout. Existing logs and configuration files are preserved.
+
+```sh
+install -d -m 700 ~/.gr8r/runner
+touch ~/.gr8r/runner/runner.env ~/.gr8r/runner/runner.log
+chmod 600 ~/.gr8r/runner/runner.env ~/.gr8r/runner/runner.log
+install -d ~/.config/systemd/user
+install -m 644 runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer ~/.config/systemd/user/
+systemd-analyze --user verify ~/.config/systemd/user/gr8r-runner.service ~/.config/systemd/user/gr8r-runner.timer
+systemctl --user daemon-reload
+```
+
+Put the Gr8r URL and token, CLIProxyAPI settings, and scoped publishing settings described above in `~/.gr8r/runner/runner.env` as `KEY=value` entries. The service reads only this file and requires mode `600`. Set up the mode-`600` `config.json`, register the runner agents, and preseed the pilot repository's dependency cache before enabling pickup.
+
+Run a manual tick with `systemctl --user start gr8r-runner.service`. When the configuration is ready, run `systemctl --user enable --now gr8r-runner.timer`. The timer starts one tick every five minutes and systemd keeps a long-running service activation from overlapping the next tick. Check `systemctl --user show gr8r-runner.service -p Result` for `Result=success` after an idle tick, then use `systemctl --user list-timers gr8r-runner.timer` to see the next and last trigger. Both output streams go to `~/.gr8r/runner/runner.log`.
+
+To stop scheduling, run `systemctl --user disable --now gr8r-runner.timer`. Let an active tick finish, or stop it with `systemctl --user stop gr8r-runner.service` if you need to interrupt it. To roll back, keep the timer disabled, deploy the previously verified runner revision and units, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
