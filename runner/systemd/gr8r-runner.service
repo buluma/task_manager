@@ -3,11 +3,9 @@ Description=Gr8r agent runner tick
 
 [Service]
 Type=oneshot
+Slice=gr8r-runner.slice
 WorkingDirectory=%h/.local/share/gr8r-runner
 Environment=PATH=%h/.local/opt/node-v22.23.4-linux-arm64/bin:%h/.local/bin:/usr/bin:/bin
 UMask=0077
 ExecStart=%h/.local/opt/node-v22.23.4-linux-arm64/bin/node runner/run-service.js
-ExecStartPost=/bin/echo Gr8r runner tick completed
 TimeoutStartSec=3h
-StandardOutput=append:%h/.gr8r/runner/runner.log
-StandardError=inherit

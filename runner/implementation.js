@@ -192,7 +192,19 @@ export class DependencyInstallFailed extends Error {
   }
 }
 
-export const scopedSandbox = args => ['--user', '--scope', '--quiet', '--property=MemoryMax=4G', '--', 'timeout', '--kill-after=10s', '60m', 'bwrap', ...args];
+export const scopedSandbox = args => [
+  '--user',
+  '--scope',
+  '--quiet',
+  '--slice=gr8r-runner.slice',
+  '--property=MemoryMax=4G',
+  '--',
+  'timeout',
+  '--kill-after=10s',
+  '60m',
+  'bwrap',
+  ...args,
+];
 
 export async function withToolchain(worktree, toolchain, use) {
   if (!toolchain) return use({});

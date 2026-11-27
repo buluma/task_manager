@@ -72,20 +72,20 @@ The runner verifies Claude's approval and passing tests for the exact commit in 
 
 ## Run the service on Heimdal
 
-Use a separate checkout at `~/.local/share/gr8r-runner` and keep it on merged `main`. Create it with `git clone --branch main https://github.com/buluma/task_manager.git ~/.local/share/gr8r-runner`. Node 22.23.4 lives at `~/.local/opt/node-v22.23.4-linux-arm64`. Run the following from the runner checkout. Existing logs and configuration files are preserved.
+Use a separate checkout at `~/.local/share/gr8r-runner` and keep it on merged `main`. Create it with `git clone --branch main https://github.com/buluma/task_manager.git ~/.local/share/gr8r-runner`. Node 22.23.4 lives at `~/.local/opt/node-v22.23.4-linux-arm64`. Run the following from the runner checkout. Existing configuration files are preserved.
 
 ```sh
 install -d -m 700 ~/.gr8r/runner
-touch ~/.gr8r/runner/runner.env ~/.gr8r/runner/runner.log
-chmod 600 ~/.gr8r/runner/runner.env ~/.gr8r/runner/runner.log
+touch ~/.gr8r/runner/runner.env
+chmod 600 ~/.gr8r/runner/runner.env
 install -d ~/.config/systemd/user
 install -m 644 runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer ~/.config/systemd/user/
 systemd-analyze --user verify ~/.config/systemd/user/gr8r-runner.service ~/.config/systemd/user/gr8r-runner.timer
 systemctl --user daemon-reload
 ```
 
-Put the Gr8r URL and token, CLIProxyAPI settings, and scoped publishing settings described above in `~/.gr8r/runner/runner.env` as `KEY=value` entries. The service reads only this file and requires mode `600`. Set up the mode-`600` `config.json`, register the runner agents, and preseed the pilot repository's dependency cache before enabling pickup.
+Put the Gr8r URL and token, CLIProxyAPI settings, and scoped publishing settings described above in `~/.gr8r/runner/runner.env` as `KEY=value` entries. Node 22 also accepts an optional `export` prefix. The service reads only this file and requires mode `600`. Set up the mode-`600` `config.json`, register the runner agents, and preseed the pilot repository's dependency cache before enabling pickup.
 
-Run a manual tick with `systemctl --user start gr8r-runner.service`. When the configuration is ready, run `systemctl --user enable --now gr8r-runner.timer`. The timer starts one tick every five minutes and systemd keeps a long-running service activation from overlapping the next tick. Check `systemctl --user show gr8r-runner.service -p Result` for `Result=success` after an idle tick, then use `systemctl --user list-timers gr8r-runner.timer` to see the next and last trigger. Both output streams go to `~/.gr8r/runner/runner.log`.
+Run a manual tick with `systemctl --user start gr8r-runner.service`. When the configuration is ready, run `systemctl --user enable --now gr8r-runner.timer`. The timer starts one tick every five minutes and systemd keeps a long-running service activation from overlapping the next tick. Check `systemctl --user show gr8r-runner.service -p Result` for `Result=success` after an idle tick, then use `systemctl --user list-timers gr8r-runner.timer` to see the next and last trigger. Read timestamped service logs with `journalctl --user -u gr8r-runner.service`. Codex transcripts are under `~/.gr8r/runner/runs/`.
 
-To stop scheduling, run `systemctl --user disable --now gr8r-runner.timer`. Let an active tick finish, or stop it with `systemctl --user stop gr8r-runner.service` if you need to interrupt it. To roll back, keep the timer disabled, deploy the previously verified runner revision and units, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
+To stop scheduling, run `systemctl --user disable --now gr8r-runner.timer`. Let the active tick finish, or interrupt it and its worker scopes with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`. To roll back, keep the timer disabled, deploy the previously verified runner revision and units, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
