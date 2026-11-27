@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
-import { cleanupWorktree, createWorktree, readReport, runCodex } from './implementation.js';
+import { collectReviewEvidence } from './review-evidence.js';
+import { cleanupWorktree, createWorktree, DependencyInstallFailed, readReport, runCodex, withToolchain } from './implementation.js';
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
@@ -174,3 +175,76 @@ ${command}
     await assert.rejects(runCodex({ ...checkout, brief: 'Change the greeting.', codexBin }), message);
   });
 }
+
+test(
+  'review imports the exact commit and tests it in a clean read-only sandbox',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope and Bubblewrap' },
+  async t => {
+    const { dir, config } = await fixture(t);
+    const initial = await createWorktree(dir, config, 'first-attempt');
+    const codexBin = join(dir, 'fixture-codex');
+    await writeFile(
+      codexBin,
+      `#!/usr/bin/sh
+set -eu
+cat >/dev/null
+printf 'updated\\n' > hello.txt
+git add hello.txt
+git commit -qm update
+printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > report.json
+`,
+      { mode: 0o700 },
+    );
+    const proposal = await runCodex({ ...initial, brief: 'Change the greeting.', codexBin });
+    // Deliberately contaminate Codex's checkout after validation. None of this belongs in review.
+    await writeFile(join(initial.worktree, 'hello.txt'), 'uncommitted\n');
+    await writeFile(join(initial.worktree, 'private.txt'), 'not committed\n');
+    const review = await collectReviewEvidence({
+      ...proposal,
+      dir,
+      runId: 'fixture',
+      round: 0,
+      config: {
+        ...config,
+        test: [
+          'test ! -e report.json && test ! -e private.txt && grep -Fx updated hello.txt && ! (touch forbidden) 2>/dev/null',
+          "python3 -c 'import os, sys; os.set_blocking(1, True); sys.stdout.write(chr(120) * 100000)'",
+          'echo tail-marker',
+        ].join(' && '),
+      },
+    });
+    assert.equal(review.commit, proposal.commit);
+    assert.equal(review.tests.passed, true);
+    assert.match(review.tests.output, /^updated/);
+    assert.match(review.tests.output, /output truncated/);
+    assert.match(review.tests.output, /tail-marker$/m);
+    assert.ok(review.tests.output.length < 66_000);
+    assert.match(review.diff, /^\+updated$/m);
+    assert.doesNotMatch(review.diff, /uncommitted|private.txt/);
+    await assert.rejects(collectReviewEvidence({ ...proposal, commit: 'a'.repeat(40), dir, runId: 'fixture', round: 1, config }), /differs/);
+
+    const revision = await createWorktree(dir, config, 'revision', review.commit);
+    assert.equal(revision.baseCommit, review.commit);
+    assert.equal(await readFile(join(revision.worktree, 'hello.txt'), 'utf8'), 'updated\n');
+  },
+);
+
+test(
+  'an offline install with an empty cache fails as a dependency problem that names the cache',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    await mkdir(project);
+    await mkdir(cache);
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { 'left-pad': '1.3.0' } }));
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun'), cache };
+    await assert.rejects(
+      withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed')),
+      error => error instanceof DependencyInstallFailed && error.message.includes(`--cache-dir=${cache}`),
+    );
+  },
+);

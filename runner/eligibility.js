@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
 import { repoName } from '../src/core/projects.js';
 
@@ -23,6 +24,11 @@ export async function readConfig(path) {
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Runner config must be an object keyed by project');
   for (const [key, entry] of Object.entries(config)) {
+    if (
+      entry?.toolchain !== undefined &&
+      !['node', 'bun', 'cache'].every(field => typeof entry.toolchain?.[field] === 'string' && isAbsolute(entry.toolchain[field]))
+    )
+      throw new Error(`Invalid runner toolchain for ${key}: expected absolute node, bun and cache paths`);
     if (
       !/^[A-Z][A-Z0-9]{1,5}$/.test(key) ||
       !entry ||

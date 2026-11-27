@@ -4,6 +4,7 @@ import { sameLabel } from '../src/core/constants.js';
 import { loadRepoEnv } from '../server/env.js';
 import { runClaimTick, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
+import { createClaude, createReviewStages } from './review.js';
 
 async function main() {
   const dir = join(homedir(), '.gr8r', 'runner');
@@ -14,10 +15,21 @@ async function main() {
   const token = process.env.GR8R_TOKEN;
   if (!token) throw new Error('GR8R_TOKEN is required');
 
-  async function api(route, body, method = body ? 'POST' : 'GET') {
+  const {
+    GR8R_RUNNER_CLIPROXYAPI_API_KEY: apiKey,
+    GR8R_RUNNER_CLAUDE_MODEL: claudeModel,
+    GR8R_RUNNER_CODEX_MODEL: codexModel,
+    GR8R_RUNNER_CODEX_BIN: codexBin,
+  } = process.env;
+  const configured = [apiKey, claudeModel, codexModel, codexBin];
+  if (configured.some(Boolean) && !configured.every(Boolean))
+    throw new Error('Set the CLIProxyAPI key, Claude model, Codex model and native Codex path together');
+  const claude = apiKey ? createClaude({ apiKey, model: claudeModel }) : null;
+
+  async function api(route, body, method = body ? 'POST' : 'GET', agent = 'Runner') {
     const res = await fetch(new URL(route, base), {
       method,
-      headers: { authorization: `Bearer ${token}`, 'x-gr8r-agent': 'Runner', ...(body && { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${token}`, 'x-gr8r-agent': agent, ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
@@ -33,7 +45,25 @@ async function main() {
     const runner = data.members.find(member => member.agent && member.name.toLowerCase() === 'runner');
     const codex = data.members.find(member => member.agent && member.name.toLowerCase() === 'codex');
     if (!runner || !codex) throw new Error('Register Runner and Codex as Gr8r agents before running pickup');
+    if (claude && !data.members.some(member => member.agent && member.name.toLowerCase() === 'claude'))
+      throw new Error('Register Claude as a Gr8r agent before enabling the review loop');
     const notify = notice => api('/api/notifications', notice);
+    const stages = claude
+      ? createReviewStages({
+          dir,
+          claude,
+          apiKey,
+          codexModel,
+          codexBin,
+          routeFor(task) {
+            const project = data.projects.find(project => project.id === task.project);
+            const entry = project && config[project.key];
+            if (task.archived || !['todo', 'progress'].includes(task.status) || project?.archived || project?.agentPickup !== true) return;
+            if (entry && typeof project.repo === 'string' && entry.repo.toLowerCase() === project.repo.toLowerCase())
+              return { projectId: project.id, repo: entry.repo, config: entry };
+          },
+        })
+      : {};
     await runClaimTick(claims, {
       tasks: data.tasks,
       async queue() {
@@ -51,6 +81,8 @@ async function main() {
         if (!comments.some(comment => comment.by === runner.id && comment.text === text)) await api(route + '/comments', { text });
       },
       notify,
+      notifyReview: notice => api('/api/notifications', notice, 'POST', 'Claude'),
+      stages,
     });
   });
 }

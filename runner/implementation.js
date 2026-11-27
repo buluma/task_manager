@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants, writeFileSync } from 'node:fs';
-import { lstat, mkdir, open, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -34,12 +35,17 @@ export async function cleanupWorktree(dir, runId) {
   await rm(worktree, { recursive: true, force: true });
 }
 
-export async function createWorktree(dir, config, runId) {
-  if (typeof config.repo !== 'string' || !repoName(config.repo) || repoName(config.repo) !== config.repo) throw new Error('Invalid implementation repository');
-  const [owner, name] = config.repo.toLowerCase().split('/');
+export function mirrorPath(dir, repo) {
+  if (typeof repo !== 'string' || !repoName(repo) || repoName(repo) !== repo) throw new Error('Invalid implementation repository');
+  return resolve(dir, 'repos', repo.toLowerCase());
+}
+
+export const commitHash = value => typeof value === 'string' && /^[a-f0-9]{40}([a-f0-9]{24})?$/.test(value);
+
+export async function createWorktree(dir, config, runId, startCommit) {
+  if (startCommit !== undefined && !commitHash(startCommit)) throw new Error('Invalid revision commit');
   dir = resolve(dir);
-  const mirrors = join(dir, 'repos', owner);
-  const mirror = join(mirrors, name);
+  const mirror = mirrorPath(dir, config.repo);
   const runs = join(dir, 'worktrees');
   const worktree = worktreePath(dir, runId);
   const base = `refs/heads/${config.base}`;
@@ -51,7 +57,7 @@ export async function createWorktree(dir, config, runId) {
     }
   };
   await git('check-ref-format', base);
-  await mkdir(mirrors, { recursive: true, mode: 0o700 });
+  await mkdir(dirname(mirror), { recursive: true, mode: 0o700 });
   await mkdir(runs, { recursive: true, mode: 0o700 });
   await mkdir(worktree, { mode: 0o700 });
   const existing = await lstat(mirror).catch(error => {
@@ -60,17 +66,20 @@ export async function createWorktree(dir, config, runId) {
   if (existing) {
     if (!existing.isDirectory() || (await git('-C', mirror, 'remote', 'get-url', 'origin')).trimEnd() !== config.clone)
       throw new Error('Implementation mirror origin differs from the allowlist');
-    await git('-C', mirror, 'remote', 'update', '--prune', 'origin');
+    if (!startCommit) await git('-C', mirror, 'remote', 'update', '--prune', 'origin');
   } else {
+    if (startCommit) throw new Error('The trusted mirror for this revision is missing');
     await git('clone', '--mirror', '--', config.clone, mirror);
   }
-  const baseCommit = (await git('-C', mirror, 'rev-parse', '--verify', '--end-of-options', `${base}^{commit}`)).trim();
+  const baseCommit = (await git('-C', mirror, 'rev-parse', '--verify', '--end-of-options', `${startCommit || base}^{commit}`)).trim();
   const files = await git('-C', mirror, 'ls-tree', '-rz', '--name-only', baseCommit);
   if (files.split('\0').some(file => file.split('/').includes('.env'))) throw new Error('The repository tracks a .env file');
   await git('clone', '--no-local', '--no-checkout', '--single-branch', '--branch', config.base, '--', mirror, worktree);
   // Host Git may touch this checkout only before Codex runs. After that, treat its .git as untrusted.
+  if (startCommit) await git('-C', worktree, 'fetch', '--no-tags', '--', mirror, baseCommit);
   await git('-C', worktree, 'remote', 'remove', 'origin');
-  await git('-C', worktree, 'checkout', '--detach', baseCommit);
+  if (startCommit) await checkoutImportedCommit(worktree, baseCommit);
+  else await git('-C', worktree, 'checkout', '--detach', baseCommit);
   return { worktree, baseCommit };
 }
 
@@ -103,7 +112,7 @@ export async function readReport(worktree) {
   return { summary: report.summary, commands: report.commands.map(({ command, result }) => ({ command, result })), openQuestions: report.openQuestions };
 }
 
-function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } = {}) {
+export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, installOutput, nodeModules, readOnly = false } = {}) {
   return [
     '--unshare-all',
     '--unshare-user',
@@ -143,7 +152,7 @@ function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } =
     '/run/gr8r-home',
     '--setenv',
     'PATH',
-    '/usr/bin:/bin',
+    toolchain ? '/toolchain/bin:/usr/bin:/bin' : '/usr/bin:/bin',
     '--setenv',
     'GIT_CONFIG_NOSYSTEM',
     '1',
@@ -162,6 +171,9 @@ function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } =
     readOnly ? '--ro-bind' : '--bind',
     worktree,
     '/workspace',
+    ...(toolchain ? ['--ro-bind', toolchain.node, '/toolchain/bin/node', '--ro-bind', toolchain.bun, '/toolchain/bin/bun'] : []),
+    ...(nodeModules ? ['--ro-bind', nodeModules, '/workspace/node_modules'] : []),
+    ...(installOutput ? ['--ro-bind', toolchain.cache, '/runner/cache', '--bind', installOutput, '/runner/dependencies'] : []),
     '--chdir',
     '/workspace',
     ...(codexBin ? ['--ro-bind', codexBin, '/runner/codex'] : []),
@@ -171,8 +183,64 @@ function sandbox(worktree, { codexBin, codeModeHost, relay, readOnly = false } =
   ];
 }
 
+// Offline installs fail the same way on every attempt until the cache holds the locked dependencies, so retrying cannot help.
+export class DependencyInstallFailed extends Error {
+  constructor(cache) {
+    super(
+      `Offline Bun install failed. Fill the runner cache from a trusted revision with \`bun install --frozen-lockfile --ignore-scripts --cache-dir=${cache}\`, then return the task to Todo.`,
+    );
+  }
+}
+
+export const scopedSandbox = args => ['--user', '--scope', '--quiet', '--property=MemoryMax=4G', '--', 'timeout', '--kill-after=10s', '60m', 'bwrap', ...args];
+
+export async function withToolchain(worktree, toolchain, use) {
+  if (!toolchain) return use({});
+  const paths = {
+    node: await realpath(toolchain.node),
+    bun: await realpath(toolchain.bun),
+    cache: await realpath(toolchain.cache),
+  };
+  if (!(await stat(paths.node)).isFile() || !(await stat(paths.bun)).isFile() || !(await stat(paths.cache)).isDirectory())
+    throw new Error('Runner toolchain needs Node and Bun executables and a Bun cache directory');
+  const dir = await mkdtemp(join(tmpdir(), 'gr8r-dependencies-'));
+  try {
+    // The mountpoint must exist before the read-only checkout is mounted. Refuse tracked or symlinked node_modules.
+    await mkdir(join(worktree, 'node_modules'));
+    const install = [
+      'set -eu',
+      'mkdir /tmp/project',
+      'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
+      'tar -xf /tmp/source.tar -C /tmp/project',
+      'cd /tmp/project',
+      'bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache',
+      'if [ -d node_modules ]; then cp -a node_modules/. /runner/dependencies/; fi',
+    ].join('\n');
+    try {
+      await exec('systemd-run', scopedSandbox([...sandbox(worktree, { readOnly: true, toolchain: paths, installOutput: dir }), '/usr/bin/sh', '-c', install]), {
+        maxBuffer: 1024 * 1024,
+      });
+    } catch {
+      throw new DependencyInstallFailed(toolchain.cache);
+    }
+    return await use({ toolchain: paths, nodeModules: dir });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+export async function checkoutImportedCommit(worktree, commit) {
+  if (!commitHash(commit)) throw new Error('Invalid imported commit');
+  // Checkout can invoke filters named by the candidate's attributes, so keep it in the sandbox.
+  try {
+    await exec('bwrap', [...sandbox(worktree), '/usr/bin/git', 'checkout', '--detach', commit], { timeout: 60_000 });
+  } catch {
+    throw new Error('Could not check out the imported commit in the sandbox');
+  }
+}
+
 async function verifyCommit(worktree, baseCommit) {
-  if (!/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(baseCommit)) throw new Error('Invalid implementation base commit');
+  if (!commitHash(baseCommit)) throw new Error('Invalid implementation base commit');
   const args = sandbox(worktree, { readOnly: true });
   const git = async (...cmd) => {
     try {
@@ -195,7 +263,7 @@ async function verifyCommit(worktree, baseCommit) {
   return commit;
 }
 
-export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, checkpoint = async () => {} }) {
+export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, toolchain, nodeModules, checkpoint = async () => {} }) {
   if (typeof brief !== 'string' || !brief.trim()) throw new Error('Implementation brief is required');
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) throw new Error('An absolute path to the native Codex binary is required');
   if (typeof worktree !== 'string' || !isAbsolute(worktree)) throw new Error('An absolute path to the implementation worktree is required');
@@ -218,23 +286,9 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
   const logPath = runLogPath(worktree);
   await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
   const log = await open(logPath, 'wx', 0o600);
-  const child = spawn(
-    'systemd-run',
-    [
-      '--user',
-      '--scope',
-      '--quiet',
-      '--property=MemoryMax=4G',
-      '--',
-      'timeout',
-      '--kill-after=10s',
-      '60m',
-      'bwrap',
-      ...sandbox(worktree, { codexBin: binary, codeModeHost, relay }),
-      ...command,
-    ],
-    { stdio: ['pipe', 'pipe', 'pipe'] },
-  );
+  const child = spawn('systemd-run', scopedSandbox([...sandbox(worktree, { codexBin: binary, codeModeHost, relay, toolchain, nodeModules }), ...command]), {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));
@@ -261,7 +315,7 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
   completion.catch(() => {});
   child.stdin.on('error', () => {}); // An early worker exit is reported through its exit status.
   try {
-    if (child.pid) await checkpoint({ pid: child.pid, worktree });
+    if (child.pid) await checkpoint({ pid: child.pid, worktree, baseCommit });
     child.stdin.end(
       [
         'Implement the reviewed brief below in the current checkout.',
@@ -282,19 +336,25 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, c
     await log.close();
   }
   try {
-    const report = await readReport(worktree);
-    const commit = await verifyCommit(worktree, baseCommit);
-    return { worktree, commit, report };
+    return await validateImplementation(worktree, baseCommit);
   } catch (error) {
     throw new Error(`${error.message}. See ${logPath}`, { cause: error });
   }
 }
 
-export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint }) {
+export async function validateImplementation(worktree, baseCommit) {
+  const report = await readReport(worktree);
+  const commit = await verifyCommit(worktree, baseCommit);
+  return { worktree, baseCommit, commit, report };
+}
+
+export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint, startCommit }) {
   const relay = await startInferenceRelay({ apiKey, model });
   try {
-    const checkout = await createWorktree(dir, config, runId);
-    return await runCodex({ ...checkout, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint });
+    const checkout = await createWorktree(dir, config, runId, startCommit);
+    return await withToolchain(checkout.worktree, config.toolchain, mounts =>
+      runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint }),
+    );
   } catch (error) {
     if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);
     throw error;

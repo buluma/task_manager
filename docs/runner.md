@@ -8,7 +8,12 @@ The runner reads `~/.gr8r/runner/config.json`. Create it with mode `600` and one
     "repo": "buluma/task_manager",
     "clone": "https://github.com/buluma/task_manager.git",
     "base": "main",
-    "test": "bun run test"
+    "test": "bun run test:node",
+    "toolchain": {
+      "node": "/home/heimdal/.local/opt/node-v22.23.4-linux-arm64/bin/node",
+      "bun": "/home/heimdal/.local/bin/bun",
+      "cache": "/home/heimdal/.gr8r/runner/cache/gr8r"
+    }
   }
 }
 ```
@@ -21,7 +26,15 @@ The runner saves the claim in `~/.gr8r/runner/claims.json` using the task's stab
 
 To retry a failed task or reopen a finished task for pickup, move it to Todo and ensure it has the `agent-ready` label. The next eligible tick creates a fresh run ID.
 
-The scheduled runner currently stops after preparing the claim. The implementation command below takes a reviewed brief directly. Automatic briefing, review, and publishing are subsequent work.
+The optional `toolchain` supplies absolute paths to the Node and Bun executables and a dedicated Bun package cache. Preseed the cache with the project's locked dependencies from a trusted revision: in a clean checkout of that revision on the host, run `bun install --frozen-lockfile --ignore-scripts --cache-dir=<cache>`. Repeat it when a reviewed change adds or updates a dependency. For both implementation and review, the runner installs in an offline sandbox with `--frozen-lockfile --ignore-scripts` and mounts the resulting dependencies read-only. A configured project needs its cache populated before it can run. Projects that use only system tools can omit `toolchain`.
+
+## Briefing and review
+
+To enable the review loop in `node runner/index.js`, register Claude with `gr8r agent add Claude` and set `GR8R_RUNNER_CLIPROXYAPI_API_KEY`, `GR8R_RUNNER_CLAUDE_MODEL`, `GR8R_RUNNER_CODEX_MODEL`, and `GR8R_RUNNER_CODEX_BIN` together. The last value is the absolute path to the native Codex binary. With all four variables unset, a tick only prepares the claim.
+
+Claude turns the task into a brief containing scope, likely files, a failing test or reproduction to run first, and a definition of done. An unclear outcome or missing verification criteria raises one Needs you item from Claude. Imported task text and review evidence are supplied as data to a tool-free Claude request through CLIProxyAPI.
+
+After Codex implements the brief, the runner imports the candidate into its trusted mirror via a Git bundle. It uses a fresh checkout of the imported commit to collect the diff and rerun the project's configured test command in a read-only Bubblewrap sandbox. Tests can write temporary files under `/tmp`. The runner gives Claude the brief, diff, report, and test result. A change request starts a new Codex checkout from the imported commit, with Claude's notes. The runner escalates after two revisions and requires passing tests and a Claude approval for the exact commit before marking the claim approved. Briefing and review each allow three attempts for transient failures. If they run out, Runner raises Needs you with the last error. A failed offline install is not retried: Runner raises Needs you at once with the command that fills the cache. Each Claude call times out after three minutes. The test result uses the command's exit status and retains a bounded head and tail of its output. A diff larger than 128 KiB escalates with its measured size. Publishing follows in GR8R-121.
 
 ## Implementation sandbox
 
@@ -45,6 +58,8 @@ The command prints the checkout path and validated commit. Run the isolation, re
 
 After Codex has run, never run host-side Git in the checkout or point host-side Git at the checkout's Git directory. The worker can modify local Git configuration, hooks, and refs. Run any checkout inspection and bundle creation in the sandbox.
 
-1. Inside the sandbox, create a named export ref pointing at the reviewed `HEAD` and use `git bundle create` to bundle that ref, with the selected base as its prerequisite.
-2. Copy the bundle as a regular file into a private runner directory outside the checkout. From the trusted mirror, run `git bundle verify` and fetch only the named export ref from that bundle into a separate local ref.
+1. Inside the sandbox, export the implementation `HEAD` with `git bundle create`, using the selected base as its prerequisite.
+2. Copy the bundle as a regular file into a private runner directory outside the checkout. From the trusted mirror, run `git bundle verify` and fetch only `HEAD` from that bundle into a separate local review ref.
 3. In the mirror, confirm the imported commit matches the reviewed commit and descends from the selected base. Push that commit from the trusted mirror.
+
+Publish while the claim is still active. Refreshing the mirror for the next run prunes its local review refs. The publisher must disable mirror push mode for the invocation and use an explicit refspec for the approved commit and draft PR branch. After publishing, clean up every attempt under `worktrees/<runId>-<round>`.
