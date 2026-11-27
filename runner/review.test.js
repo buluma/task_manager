@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runClaimTick } from './claims.js';
+import { DependencyInstallFailed } from './implementation.js';
 import { ReviewDiffTooLarge } from './review-evidence.js';
 import { createClaude, createReviewStages } from './review.js';
 
@@ -13,11 +14,12 @@ const brief = { verdict: 'proceed', scope: 'Update the greeting', files: ['hello
 const commit = 'a'.repeat(40);
 const base = 'b'.repeat(40);
 
-async function runner(t, { reply = brief, verdicts = [], passed = true, collectError } = {}) {
+async function runner(t, { reply = brief, verdicts = [], passed = true, collectError, implementError, runnerFailure = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
   t.after(() => rm(dir, { recursive: true }));
   const calls = [];
   const notices = [];
+  const runnerNotices = [];
   const stages = createReviewStages({
     dir,
     routeFor: () => route,
@@ -32,6 +34,7 @@ async function runner(t, { reply = brief, verdicts = [], passed = true, collectE
     },
     implement: async input => {
       calls.push(['codex', input]);
+      if (implementError) throw implementError;
       await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.startCommit || base });
       return { commit, baseCommit: input.startCommit || base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
     },
@@ -47,10 +50,10 @@ async function runner(t, { reply = brief, verdicts = [], passed = true, collectE
       queue: async () => [task],
       prepare: async () => {},
       stages,
-      notify: () => assert.fail('Review escalation must be attributed to Claude'),
+      notify: notice => (runnerFailure ? runnerNotices.push(notice) : assert.fail('Review escalation must be attributed to Claude')),
       notifyReview: notice => notices.push(notice),
     });
-  return { tick, calls, notices };
+  return { tick, calls, notices, runnerNotices };
 }
 
 test('an unclear task escalates once and never calls Codex', async t => {
@@ -147,8 +150,11 @@ test('a transient briefing or review error retries on the next tick without anot
   assert.equal(notices.length, 0);
 });
 
-test('the last failure is retained and reported when retry attempts run out', async t => {
-  const { tick, notices } = await runner(t, { verdicts: Array.from({ length: 3 }, () => new Error('CLIProxyAPI HTTP 502')) });
+test('the last failure is retained and reported by Runner when retry attempts run out', async t => {
+  const { tick, notices, runnerNotices } = await runner(t, {
+    verdicts: Array.from({ length: 3 }, () => new Error('CLIProxyAPI HTTP 502')),
+    runnerFailure: true,
+  });
   await tick();
   await tick();
   assert.equal((await tick()).retryState.attempts, 1);
@@ -156,8 +162,10 @@ test('the last failure is retained and reported when retry attempts run out', as
   const failed = await tick();
   assert.equal(failed.phase, 'failed');
   assert.equal(failed.retryState.attempts, 3);
-  assert.equal(notices.length, 1);
-  assert.match(notices[0].snippet, /502/);
+  assert.deepEqual(notices, []);
+  assert.equal(runnerNotices.length, 1);
+  assert.equal(runnerNotices[0].text, 'Agent run needs recovery');
+  assert.match(runnerNotices[0].snippet, /502/);
 });
 
 test('an oversized diff escalates immediately with its measured size', async t => {
@@ -167,4 +175,28 @@ test('an oversized diff escalates immediately with its measured size', async t =
   assert.equal((await tick()).phase, 'failed');
   assert.equal(calls.filter(([kind]) => kind === 'review').length, 0);
   assert.match(notices[0].snippet, /200000 bytes/);
+});
+
+test('a failed offline install during review escalates once from Runner without retrying or calling Claude', async t => {
+  const { tick, calls, notices, runnerNotices } = await runner(t, { collectError: new DependencyInstallFailed('/runner/cache/gr'), runnerFailure: true });
+  await tick();
+  await tick();
+  const failed = await tick();
+  assert.equal(failed.phase, 'failed');
+  assert.equal(calls.filter(([kind]) => kind === 'test').length, 1);
+  assert.equal(calls.filter(([kind]) => kind === 'review').length, 0);
+  assert.deepEqual(notices, []);
+  assert.equal(runnerNotices.length, 1);
+  assert.match(runnerNotices[0].snippet, /--cache-dir=\/runner\/cache\/gr/);
+});
+
+test('a failed offline install during implementation escalates once from Runner', async t => {
+  const { tick, calls, notices, runnerNotices } = await runner(t, { implementError: new DependencyInstallFailed('/runner/cache/gr'), runnerFailure: true });
+  await tick();
+  const failed = await tick();
+  assert.equal(failed.phase, 'failed');
+  assert.equal(calls.filter(([kind]) => kind === 'codex').length, 1);
+  assert.deepEqual(notices, []);
+  assert.equal(runnerNotices.length, 1);
+  assert.match(runnerNotices[0].snippet, /Offline Bun install failed/);
 });

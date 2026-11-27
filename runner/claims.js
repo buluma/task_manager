@@ -151,7 +151,8 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
 
   const phase = claim.pending ?? nextPhase(claim.phase);
   const stage = stages[phase];
-  const complete = ({ escalate, retry, ...patch }) => {
+  const complete = ({ escalate, runnerFailure, retry, ...patch }) => {
+    if (runnerFailure) return fail(runnerFailure);
     if (escalate) return fail(escalate, true);
     const settled = { ...patch, phase, pending: null, pid: null, workerIdentity: null, ...(claim.retryState && { retryState: null }) };
     if (retry && phase === 'reviewing') {
@@ -163,7 +164,7 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     // Briefing and review have no implementation worker and may repeat safely. Persist dispatch before calling either.
     const previous = claim.retryState;
     const retries = previous?.attempts || 0;
-    if (retries >= stage.retryLimit) return fail(previous.error, true);
+    if (retries >= stage.retryLimit) return fail(previous.error);
     await save({ pending: phase, retryState: { attempts: retries + 1, error: previous?.error || `Interrupted during ${phase}.` } });
     let result;
     try {
@@ -171,7 +172,7 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     } catch (error) {
       const snippet = `Runner could not complete ${phase}: ${error.message}`.slice(0, 500);
       await save({ retryState: { attempts: retries + 1, error: snippet } });
-      if (retries + 1 >= stage.retryLimit) return fail(snippet, true);
+      if (retries + 1 >= stage.retryLimit) return fail(snippet);
       return claim;
     }
     return complete(result);

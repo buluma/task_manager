@@ -1,4 +1,4 @@
-import { runImplementation, validateImplementation } from './implementation.js';
+import { DependencyInstallFailed, runImplementation, validateImplementation } from './implementation.js';
 import { collectReviewEvidence, ReviewDiffTooLarge } from './review-evidence.js';
 
 const CLAUDE_ENDPOINT = 'http://127.0.0.1:8317/v1/messages';
@@ -63,6 +63,11 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
     if (route?.projectId === claim.routing?.projectId && route?.repo === claim.routing?.repo) return route?.config;
   };
   const escalation = notes => ({ escalate: notes.slice(0, 500) });
+  // A runner-side problem the owner must fix, reported by Runner rather than as a question from Claude.
+  const runnerFailure = error => {
+    if (error instanceof DependencyInstallFailed) return { runnerFailure: error.message.slice(0, 500) };
+    throw error;
+  };
   const routingChanged = () => escalation('The project or repository changed during this run. Confirm routing before returning the task to Todo.');
   const taskFields = task => ({
     key: task.key,
@@ -104,7 +109,8 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
           startCommit: claim.reviewRound ? claim.review?.commit : undefined,
           brief: briefText(claim.brief, claim.reviewRound ? claim.review?.notes : null),
           checkpoint,
-        });
+        }).catch(runnerFailure);
+        if (implementation.runnerFailure) return implementation;
         return { implementation, originalBase: claim.originalBase ?? implementation.baseCommit };
       },
       async recover(claim, task) {
@@ -133,8 +139,9 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
           commit: claim.implementation.commit,
         }).catch(error => {
           if (error instanceof ReviewDiffTooLarge) return { escalation: error.message };
-          throw error;
+          return runnerFailure(error);
         });
+        if (evidence.runnerFailure) return evidence;
         if (evidence.escalation) return escalation(evidence.escalation);
         const reply = await claude.review({
           task: taskFields(task),

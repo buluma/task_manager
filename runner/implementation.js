@@ -183,6 +183,15 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, in
   ];
 }
 
+// Offline installs fail the same way on every attempt until the cache holds the locked dependencies, so retrying cannot help.
+export class DependencyInstallFailed extends Error {
+  constructor(cache) {
+    super(
+      `Offline Bun install failed. Fill the runner cache from a trusted revision with \`bun install --frozen-lockfile --ignore-scripts --cache-dir=${cache}\`, then return the task to Todo.`,
+    );
+  }
+}
+
 export const scopedSandbox = args => ['--user', '--scope', '--quiet', '--property=MemoryMax=4G', '--', 'timeout', '--kill-after=10s', '60m', 'bwrap', ...args];
 
 export async function withToolchain(worktree, toolchain, use) {
@@ -212,7 +221,7 @@ export async function withToolchain(worktree, toolchain, use) {
         maxBuffer: 1024 * 1024,
       });
     } catch {
-      throw new Error('Offline Bun install failed. Check the project lockfile and preseed its runner dependency cache.');
+      throw new DependencyInstallFailed(toolchain.cache);
     }
     return await use({ toolchain: paths, nodeModules: dir });
   } finally {

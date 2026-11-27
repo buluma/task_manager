@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
-import { cleanupWorktree, createWorktree, readReport, runCodex } from './implementation.js';
+import { cleanupWorktree, createWorktree, DependencyInstallFailed, readReport, runCodex, withToolchain } from './implementation.js';
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
@@ -226,5 +226,25 @@ printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > 
     const revision = await createWorktree(dir, config, 'revision', review.commit);
     assert.equal(revision.baseCommit, review.commit);
     assert.equal(await readFile(join(revision.worktree, 'hello.txt'), 'utf8'), 'updated\n');
+  },
+);
+
+test(
+  'an offline install with an empty cache fails as a dependency problem that names the cache',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    await mkdir(project);
+    await mkdir(cache);
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { 'left-pad': '1.3.0' } }));
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun'), cache };
+    await assert.rejects(
+      withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed')),
+      error => error instanceof DependencyInstallFailed && error.message.includes(`--cache-dir=${cache}`),
+    );
   },
 );
