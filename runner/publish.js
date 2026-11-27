@@ -8,8 +8,10 @@ export const validPublishRepo = repo => /^[a-z\d](?:[a-z\d-]*[a-z\d])?\/[\w.-]+$
 async function git(mirror, args, env) {
   try {
     return (await exec('git', ['-C', mirror, '--no-replace-objects', ...args], { env, timeout: 120_000 })).stdout;
-  } catch {
-    throw new Error(`Trusted mirror could not complete ${args[0]}`);
+  } catch (error) {
+    // Keep remote text and credentials out of the Inbox. Report the HTTP status when Git supplies it.
+    const status = /The requested URL returned error: ([45]\d{2})/.exec(error.stderr || '')?.[1];
+    throw new Error(`Trusted mirror could not complete ${args[0]}${status ? ` (HTTP ${status})` : ''}`);
   }
 }
 
@@ -17,7 +19,7 @@ function evidence(value) {
   // Keep the model's text inside the app renderer's fenced code block.
   const lines = String(value ?? '')
     .slice(0, 12_000)
-    .split(/\r?\n/);
+    .split(/\r\n?|\n/);
   return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ').slice(0, 1000)), '```'].join('\n');
 }
 
@@ -83,6 +85,8 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
     if ((await execGit(mirror, ['rev-parse', '--verify', `${ref}^{commit}`])).trim() !== commit)
       return { runnerFailure: 'The commit in the trusted mirror differs from the approved commit.' };
     await execGit(mirror, ['merge-base', '--is-ancestor', claim.originalBase, commit]);
+    const githubChanges = await execGit(mirror, ['log', '--full-history', '--format=%H', `${claim.originalBase}..${commit}`, '--', '.github']);
+    if (githubChanges.trim()) return { runnerFailure: 'The implementation changes .github/. A human must publish GitHub configuration changes.' };
 
     // The stable run suffix lets a retry find the branch even if the task title has changed.
     const branch = `fix/${task.key}-runner-${claim.runId}`;
@@ -148,7 +152,7 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
     const report = claim.implementation.report;
     const commands = report.commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n');
     const questions = report.openQuestions.join('\n') || 'None';
-    await comment('Runner', `PR: ${pr.html_url}`);
+    await api(path + '/pr-link', { url: pr.html_url }, 'POST', 'Runner');
     await comment(
       'Codex',
       `Implementation report for run ${claim.runId} (\`${commit}\`)\n\n${evidence(report.summary + '\n\nCommands and results\n' + commands + '\n\nOpen questions\n' + questions)}`,

@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
+import { markdownToHtml } from '../src/core/markdown.js';
 import { createApp } from '../server/app.js';
 import { runClaimTick, writeClaims } from './claims.js';
 import { createPublishStages } from './publish.js';
 
 const git = promisify(execFile);
 
-async function fixture(t) {
+async function fixture(t, workflowChange = false) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-publish-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
@@ -23,6 +24,13 @@ async function fixture(t) {
   await commit('base');
   const base = (await inSource('rev-parse', 'HEAD')).stdout.trim();
   await git('git', ['clone', '-q', '--bare', source, remote]);
+  if (workflowChange) {
+    await mkdir(join(source, '.github'));
+    await writeFile(join(source, '.github', 'README.md'), 'fixture configuration');
+    await inSource('add', '.github');
+    await commit('change GitHub configuration');
+    await inSource('rm', '-r', '.github');
+  }
   await commit('candidate');
   const candidate = (await inSource('rev-parse', 'HEAD')).stdout.trim();
   await mkdir(join(dir, 'repos', 'owner'), { recursive: true });
@@ -43,7 +51,14 @@ async function fixture(t) {
     reviewRound: 0,
     routing,
     originalBase: base,
-    implementation: { commit: candidate, report: { summary: 'Fixed greeting', commands: [{ command: 'bun test', result: 'Passed' }], openQuestions: [] } },
+    implementation: {
+      commit: candidate,
+      report: {
+        summary: 'Fixed greeting\r' + String.fromCharCode(96).repeat(3) + '\r[fixture](https://example.invalid/)',
+        commands: [{ command: 'bun test', result: 'Passed' }],
+        openQuestions: [],
+      },
+    },
     review: { commit: candidate, verdict: 'approve', notes: 'Looks good', tests: { passed: true, output: 'Greeting test passed' } },
   };
   return { dir, remote, mirror, config, routing, claim, task };
@@ -148,6 +163,7 @@ test('publishes an approved commit once, retries attachment, and moves a real Gr
   assert.deepEqual(comments.map(c => c.by).sort(), ['Claude', 'Codex', 'Runner']);
   assert.equal(comments.filter(c => c.text === 'PR: ' + pr.html_url).length, 1);
   assert.match(comments.find(c => c.by === 'Codex').text, /Fixed greeting/);
+  assert.doesNotMatch(markdownToHtml(comments.find(c => c.by === 'Codex').text), /<a\b/);
   assert.match(comments.find(c => c.by === 'Claude').text, /Greeting test passed/);
   assert.equal((await api('/api/tasks/' + live.key)).task.status, 'review');
   const refs = await git('git', ['-C', remote, 'for-each-ref', '--format=%(refname)']);
@@ -190,4 +206,17 @@ test('a different commit in the trusted review ref prevents publishing', async t
     fetchGitHub: () => assert.fail('GitHub called for an unverified commit'),
   });
   assert.match((await stages.published.start(claim, null, task)).runnerFailure, /trusted mirror differs/);
+});
+
+test('publishing refuses changes to .github even if a later commit removes them', async t => {
+  const { dir, config, routing, claim, task } = await fixture(t, true);
+  const stages = createPublishStages({
+    dir,
+    repo: config.repo,
+    token: 'fixture-token',
+    routeFor: () => ({ ...routing, config }),
+    api: async () => ({ task }),
+    fetchGitHub: () => assert.fail('GitHub called for a restricted change'),
+  });
+  assert.match((await stages.published.start(claim, null, task)).runnerFailure, /\.github/);
 });

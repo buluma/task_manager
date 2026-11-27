@@ -344,13 +344,8 @@ async function main(argv) {
       if (rest.length !== 3) throw new CliError('pr link needs a task key and a PR url');
       const [, taskKey, prUrl] = rest;
       if (!PR_URL.test(prUrl)) throw new CliError('not a GitHub PR url (https://github.com/OWNER/REPO/pull/N)');
-      const route = `/api/tasks/${encodeURIComponent(taskKey)}/comments`;
-      const text = `PR: ${prUrl}`;
-      const { comments } = await api('GET', route);
-      const existing = comments.find(c => c.text === text);
-      if (existing) return out(existing, `${prUrl} is already linked to ${taskKey.toUpperCase()}`);
-      const { comment } = await api('POST', route, { text });
-      return out(comment, `linked ${taskKey.toUpperCase()}  ${prUrl}`);
+      const { comment, created } = await api('POST', `/api/tasks/${encodeURIComponent(taskKey)}/pr-link`, { url: prUrl });
+      return out(comment, created ? `linked ${taskKey.toUpperCase()}  ${prUrl}` : `${prUrl} is already linked to ${taskKey.toUpperCase()}`);
     }
     case 'attach': {
       if (rest.length < 2) throw new CliError('attach needs a task key and an image file');

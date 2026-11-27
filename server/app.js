@@ -8,8 +8,7 @@ import path from 'node:path';
 import { ApiError, archiveTask, changeCtx, createTask, findTask, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
 import { archiveProject, createProjectNote, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } from './relations.js';
-import { addComment, deleteComment, editComment, listComments } from './comments.js';
-import { addComment as postComment } from '../src/core/comments.js';
+import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
 import { createNotification, listNotifications, setRead } from './notifications.js';
 import { addAgent, findAgent, listAgents } from './agents.js';
 import { changeTask } from '../src/core/tasks.js';
@@ -445,6 +444,18 @@ export function createApp({
       allow('DELETE');
       return json(res, 200, { deps: mutate((d, p, today, t) => removeDep(d, key, parts[3], t)) });
     }
+    if (what === 'tasks' && parts[2] === 'pr-link' && parts.length === 3) {
+      allow('POST');
+      const url = validatePrLink(await readJson(req, 'PR link'));
+      const data = needState().data;
+      const existing = existingPrLink(data, findTask(data, key), url);
+      if (existing) return json(res, 200, { comment: existing, created: false });
+      return json(
+        res,
+        201,
+        mutate((d, p, today, t) => linkPr(d, findTask(d, key), url, t)),
+      );
+    }
     if (what === 'tasks' && parts[2] === 'comments' && parts.length === 3) {
       allow('GET', 'POST');
       if (method === 'GET') return json(res, 200, { comments: listComments(needState().data, key) });
@@ -603,7 +614,7 @@ export function createApp({
         for (const key of keys.flatMap(k => prKeysIn(pr, k))) {
           const t = data.tasks.find(x => x.key === key && !x.archived);
           if (!t) continue;
-          const link = !(data.comments || []).some(c => c.task === t.id && c.text === `PR: ${pr.url}`);
+          const link = !existingPrLink(data, t, pr.url);
           const open = !['done', 'cancelled'].includes(t.status);
           if (link || (event && open)) work.push({ key, id: t.id, pr, link, event: open ? event : null });
         }
@@ -617,8 +628,7 @@ export function createApp({
             const task = d.tasks.find(x => x.id === w.id);
             const notify = (text, snippet) =>
               (d.notifs ??= []).push({ id: 'n' + rand(), type: 'update', by: d.actor, task: w.id, text, snippet, at: t, read: false });
-            if (w.link) {
-              postComment(d, task, `PR: ${w.pr.url}`, changeCtx(d, t));
+            if (w.link && linkPr(d, task, w.pr.url, t, { notify: false }).created) {
               lines.push(`linked ${w.key} to ${w.pr.ref}`);
             }
             if (w.event === 'opened') {

@@ -614,3 +614,21 @@ test('project notes API lists legacy notes and saves owner and agent attribution
   assert.deepEqual(await (await fetch(url)).json(), { notes: [legacy, ownerNote, note] });
   assert.deepEqual(normalizeState(JSON.parse(fs.readFileSync(dataFile, 'utf8')).state).data.projects[0].notes, [legacy, ownerNote, note]);
 });
+
+test('concurrent PR link requests return one comment and write once', async () => {
+  await put({ baseRev: 0, state });
+  const link = url =>
+    fetch(`${base}/api/tasks/GR-1/pr-link`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url }),
+    });
+  const replies = await Promise.all([link('https://github.com/owner/repo/pull/12'), link('https://github.com/Owner/Repo/pull/12')]);
+  assert.deepEqual(replies.map(response => response.status).sort(), [200, 201]);
+  const results = await Promise.all(replies.map(response => response.json()));
+  assert.equal(results[0].comment.id, results[1].comment.id);
+  assert.equal((await link('https://example.com/owner/repo/pull/12')).status, 400);
+  const stored = await (await fetch(`${base}/api/state`)).json();
+  assert.equal(stored.rev, 2);
+  assert.equal(stored.state.data.comments.length, 1);
+});
