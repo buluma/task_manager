@@ -30,10 +30,13 @@ export function makeKey(data, name) {
   return k;
 }
 
-/* The GitHub repo `text` names, as "owner/name": given that way or as a github.com URL (a trailing .git or path is
-   dropped). null for empty text, undefined for anything else. A project's `repo` is where its PRs are looked for. */
+/* The GitHub repo `text` names, as "owner/name": given that way or as a github.com URL (a trailing .git, path, query,
+   or fragment is dropped). null for empty text, undefined for anything else. A project's `repo` is where its PRs
+   are looked for. */
 export function repoName(text) {
-  const s = String(text ?? '').trim();
+  const s = String(text ?? '')
+    .trim()
+    .replace(/^((?:https?:\/\/)?github\.com\/(?!\.+\/)[\w.-]+\/(?!\.+(?:\.git)?[?#])[\w.-]+)[?#][\s\S]*$/, '$1');
   if (!s) return null;
   const m = /^(?:(?:https?:\/\/)?github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/.*)?$/.exec(s);
   if (!m || (!/^(?:https?:\/\/)?github\.com\//.test(s) && s.split('/').length !== 2)) return undefined;
