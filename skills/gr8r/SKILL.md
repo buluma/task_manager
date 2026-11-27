@@ -127,6 +127,13 @@ Errors come back as `{ "error": "..." }` with a 400, 404, 409 or 401 status. A 4
 - The browser app merges CLI and API writes into an open tab on its next save; it only asks to reload ("changed on another device") when the server keeps changing under it. A reload fixes it.
 - A request that hangs is cut off by the CLI after 10 s (`GR8R_TIMEOUT_MS` to change).
 
+## Runner service on Heimdal
+
+The optional agent runner uses the `gr8r-runner.timer` systemd user timer and a separate checkout at `~/.local/share/gr8r-runner`. The service reads `~/.gr8r/runner/runner.env` (mode 600) and logs to the user journal (`journalctl --user -u gr8r-runner.service`). Keep its fine-grained publishing token scoped to the pilot repository and separate from the server's `GR8R_GITHUB_TOKEN`.
+
+- Start one tick with `systemctl --user start gr8r-runner.service`, or enable the five-minute schedule with `systemctl --user enable --now gr8r-runner.timer` once the pilot is configured.
+- Stop scheduling with `systemctl --user disable --now gr8r-runner.timer`. For rollback, let the active tick finish or stop it and its workers with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`, deploy the previous verified runner revision and units, then reload systemd. Keep the claim store and logs. See [docs/runner.md](../../docs/runner.md) for setup and verification.
+
 ## Working on the project itself
 
 On the Mac, `cd /Users/shadowwalker/Documents/GitHub/task_manager`; `bun run test` (`bun test --isolate`), `bun run test:node` (the same tests under `node --test`; the server and CLI still run on Node), `bun run lint`, `bun run format:check`, `bun run build`. CI runs the same on every PR. Tests come first for behaviour changes. The live server runs from heimdal's own checkout and serves `dist/` straight from disk, so building there changes the live app immediately; building on the Mac does not. The server's own code only changes on restart. Flow used so far: branch, PR to `buluma/task_manager`, wait for CI, merge only when asked, then on heimdal `git pull` on `main`, `bun run build`, restart, and delete the branch.

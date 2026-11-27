@@ -1,0 +1,11 @@
+[Unit]
+Description=Gr8r agent runner tick
+
+[Service]
+Type=oneshot
+Slice=gr8r-runner.slice
+WorkingDirectory=%h/.local/share/gr8r-runner
+Environment=PATH=%h/.local/opt/node-v22.23.4-linux-arm64/bin:%h/.local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=%h/.local/opt/node-v22.23.4-linux-arm64/bin/node runner/run-service.js
+TimeoutStartSec=3h
