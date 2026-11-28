@@ -1,5 +1,6 @@
 /* Optional personal-server sync. The durable outbox survives offline starts and reloads. */
 import { mergeState } from './merge.js';
+import { read, write } from './persist.js';
 
 const URL_STATE = '/api/state';
 const RETRY_MS = 5000;
@@ -19,28 +20,22 @@ let retry = null;
 let edits = 0;
 let polling = false;
 
+// store.js also caches the displayed state; unavailable storage leaves this session in memory.
 function remember() {
-  try {
-    localStorage.setItem(SYNC_KEY, JSON.stringify({ rev, base, pending }));
-  } catch {
-    // store.js also caches the displayed state; unavailable storage leaves this session in memory.
-  }
+  write(SYNC_KEY, { rev, base, pending });
 }
 
 /* Restore the outbox before reading the server, so a reload cannot replace unsent work. */
 export async function initialize(local) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SYNC_KEY));
-    if (Number.isInteger(saved?.rev) && saved.rev >= 0) {
-      rev = saved.rev;
-      base = saved.base;
-      pending = saved.pending;
-    }
-  } catch {
-    // An older installation, blocked storage or corrupt metadata can still use its workspace cache.
+  // An older installation, blocked storage or corrupt metadata reads as nothing, and can still use its workspace cache.
+  const saved = await read(SYNC_KEY);
+  if (Number.isInteger(saved?.rev) && saved.rev >= 0) {
+    rev = saved.rev;
+    base = saved.base;
+    pending = saved.pending;
   }
   if (pending) return structuredClone(pending);
-  // Without a reachable server or a workspace cache (it may not fit in storage), the baseline is the newest copy this tab has;
+  // Without a reachable server or a workspace cache (storage can be blocked or cleared), the baseline is the newest copy this tab has;
   // falling through to an empty workspace would show nothing, and a save from it could replace the workspace.
   return (await pull()) || local || (base ? structuredClone(base) : null);
 }
@@ -49,7 +44,8 @@ export const hasPending = () => !!pending;
 export const needsSeed = () => available && base === null;
 export const syncing = () => available && !halted;
 
-/* Stage synchronously, before the network debounce, so closing the tab cannot lose the last edit. */
+/* Stage before the network debounce, so closing the tab does not lose the last edit: the outbox is copied at once and
+   written to IndexedDB as soon as it commits (localStorage, where that is all there is, writes it at once). */
 export function stage(state) {
   edits++;
   pending = structuredClone(state);

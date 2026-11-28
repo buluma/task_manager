@@ -8,6 +8,7 @@ import { emptyWorkspace } from '../data/seed.js';
 import { hasPending, initialize, needsSeed, push, stage } from './sync.js';
 import { cycleStart } from './cycles.js';
 import { inWorkspace, isWorkspace } from './workspaces.js';
+import { read, write } from './persist.js';
 
 export const STORE_KEY = 'gr8r.v2';
 /* The workspace this device shows (personal, work or all), kept apart from the synced state so each device has its own. */
@@ -37,20 +38,14 @@ export const DEFAULT_PREFS = {
   name: 'Me',
   title: '',
 };
-export function load() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const j = JSON.parse(raw);
-      if (j && j.data && j.data.tasks) return j;
-    }
-  } catch {
-    /* storage blocked or corrupt: start from seed data */
-  }
+export async function load() {
+  const j = await read(STORE_KEY);
+  if (j && j.data && j.data.tasks) return j;
+  /* storage blocked or corrupt: start from seed data */
   return null;
 }
-/* The server copy wins when there is one; localStorage is the cache and the offline fallback. */
-const local = load();
+/* The server copy wins when there is one; this browser's copy (persist.js) is the cache and the offline fallback. */
+const local = await load();
 export const saved = await initialize(local);
 export const S = {
   data: saved?.data || emptyWorkspace(),
@@ -111,11 +106,7 @@ export function adoptState(state) {
   cache();
 }
 export function cache() {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ ...snapshot(), prefs: S.prefs, collapsed: S.ui.collapsed }));
-  } catch {
-    /* storage full or blocked: keep working in memory */
-  }
+  write(STORE_KEY, { ...snapshot(), prefs: S.prefs, collapsed: S.ui.collapsed });
 }
 export let _saveT;
 export function save() {
