@@ -39,6 +39,55 @@ test('save caches and stages the edit before the debounce timer runs', async () 
   }
 });
 
+test('save drops history past its retention window before caching and staging', async () => {
+  const writes = new Map();
+  localStorage.setItem = (key, value) => writes.set(key, JSON.parse(value));
+  const { activity, notifs } = S.data;
+  const old = Date.now() - 400 * 864e5;
+  try {
+    S.data.activity = [
+      { id: 'a-old', at: old },
+      { id: 'a-new', at: Date.now() },
+    ];
+    S.data.notifs = [
+      { id: 'n-read', read: true, at: old },
+      { id: 'n-unread', read: false, at: old },
+    ];
+    save();
+    clearTimeout((await import('./store.js'))._saveT);
+    const { SYNC_KEY } = await import('./sync.js');
+    for (const saved of [writes.get('gr8r.v2'), writes.get(SYNC_KEY).pending]) {
+      assert.deepEqual(
+        saved.data.activity.map(a => a.id),
+        ['a-new'],
+      );
+      assert.deepEqual(
+        saved.data.notifs.map(n => n.id),
+        ['n-unread'],
+      );
+    }
+  } finally {
+    S.data.activity = activity;
+    S.data.notifs = notifs;
+    localStorage.setItem = () => {};
+  }
+});
+
+test('save dates closed tasks that have no closedAt', async () => {
+  const writes = new Map();
+  localStorage.setItem = (key, value) => writes.set(key, JSON.parse(value));
+  const tasks = S.data.tasks;
+  try {
+    S.data.tasks = [{ id: 't-closed', project: 'p1', status: 'cancelled', updated: 1234 }];
+    save();
+    clearTimeout((await import('./store.js'))._saveT);
+    assert.equal(writes.get('gr8r.v2').data.tasks[0].closedAt, 1234);
+  } finally {
+    S.data.tasks = tasks;
+    localStorage.setItem = () => {};
+  }
+});
+
 test('remote adoption updates all shared settings and views while keeping device UI state', async () => {
   const original = { data: S.data, prefs: S.prefs, views: S.views };
   const collapsed = S.ui.collapsed;
@@ -74,6 +123,40 @@ test('remote adoption updates all shared settings and views while keeping device
     adoptState(original);
     S.prefs = original.prefs;
     localStorage.setItem = () => {};
+  }
+});
+
+test('an Inbox item whose task moved to closed.json is placed by the project the move recorded on it', async () => {
+  const { notifsHere } = await import('./store.js');
+  const original = S.data;
+  const workspace = S.ui.workspace;
+  try {
+    S.data = {
+      ...original,
+      projects: [
+        { id: 'personal', members: [] },
+        { id: 'work', workspace: 'work', members: [] },
+      ],
+      tasks: [],
+      notifs: [
+        { id: 'moved-personal', task: 't-moved', project: 'personal' },
+        { id: 'moved-work', task: 't-moved2', project: 'work' },
+        { id: 'deleted', task: 't-deleted' },
+      ],
+    };
+    S.ui.workspace = 'personal';
+    assert.deepEqual(
+      notifsHere().map(n => n.id),
+      ['moved-personal'],
+    );
+    S.ui.workspace = 'all';
+    assert.deepEqual(
+      notifsHere().map(n => n.id),
+      ['moved-personal', 'moved-work'],
+    );
+  } finally {
+    S.data = original;
+    S.ui.workspace = workspace;
   }
 });
 

@@ -166,6 +166,19 @@ test('patch parity: completing a repeating task schedules the next one', () => {
   assert.deepEqual(s, a);
 });
 
+test('patch parity: closing and reopening sets and clears closedAt the same way', () => {
+  const a = viaApp(() => {
+    app.applyPatch(task('t1'), { status: 'done' });
+    app.applyPatch(task('t1'), { status: 'todo' });
+  });
+  const s = viaServer(d => {
+    patchTask(d, PREFS, TODAY, 'GR-1', { status: 'done' }, NOW);
+    patchTask(d, PREFS, TODAY, 'GR-1', { status: 'todo' }, NOW);
+  });
+  assert.deepEqual(s, a);
+  assert.equal(s.tasks.find(t => t.key === 'GR-1').closedAt, null);
+});
+
 test('create parity: a task with every field given', () => {
   const fields = {
     title: 'Plan the launch',

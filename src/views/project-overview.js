@@ -2,7 +2,8 @@
 import { TODAY, dayBucket, diffD, esc, fmtDate, parse } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { STATUSES } from '../core/constants.js';
-import { D, TM, isOpen, isOver, mem, pColor, progressOf, task, tasksOf } from '../core/store.js';
+import { movedPanel } from '../ui/moved.js';
+import { D, TM, closedOf, isOpen, isOver, mem, pColor, progressOf, task, tasksOf } from '../core/store.js';
 import { av, avStack, empty, pStatus, stIcon } from '../ui/helpers.js';
 import { sortTasks } from '../shell/view-engine.js';
 import { actHtml, miniRow } from '../components/task-list.js';
@@ -10,7 +11,9 @@ import { actHtml, miniRow } from '../components/task-list.js';
 export function projOverview(p) {
   const ts = tasksOf(p.id);
   const pr = progressOf(p.id);
-  const cnt = STATUSES.map(s => ({ s, n: ts.filter(t => t.status === s.id).length }));
+  const moved = closedOf(p.id); // tasks closed long ago, counted but no longer in the app's state
+  const cnt = STATUSES.map(s => ({ s, n: ts.filter(t => t.status === s.id).length + (moved[s.id] || 0) }));
+  const total = ts.length + moved.done + moved.cancelled;
   const over = ts.filter(isOver);
   const soon = sortTasks(
     ts.filter(t => isOpen(t) && t.due),
@@ -24,13 +27,14 @@ export function projOverview(p) {
     <div class="grid2">
       <div class="stack">
         <section class="panel"><div class="panel-h"><h2>About</h2><div class="acts"><button class="btn btn-sm btn-ghost" data-a="editProject" data-id="${p.id}">${ic('pencil', 13)}Edit</button></div></div><div class="panel-b" style="font-size:14px;line-height:1.6;color:var(--text)">${esc(p.desc)}</div></section>
-        <section class="panel"><div class="panel-h"><h2>Progress</h2><div class="acts"><span class="faint" style="font-size:12px">${ts.filter(t => t.status === 'done').length} of ${ts.length} tasks done</span></div></div>
+        <section class="panel"><div class="panel-h"><h2>Progress</h2><div class="acts"><span class="faint" style="font-size:12px">${cnt.find(c => c.s.id === 'done').n} of ${total} tasks done</span></div></div>
           <div class="panel-b">
             <div class="row" style="align-items:baseline;gap:10px;margin-bottom:10px"><span style="font-size:30px;font-weight:600;letter-spacing:-.03em" class="num">${pr}%</span><span class="muted">${daysLeft >= 0 ? `${daysLeft} days until ${fmtDate(p.due)}` : `Ended ${fmtDate(p.due)}`}</span>${over.length ? `<span class="badge red">${ic('clock-alert', 11)}${over.length} overdue</span>` : ''}</div>
-            <div class="stackbar" style="height:8px;margin-bottom:12px">${cnt.map(c => `<i style="width:${(c.n / Math.max(ts.length, 1)) * 100}%;background:var(--st-${c.s.id})" title="${c.s.name}: ${c.n}"></i>`).join('')}</div>
+            <div class="stackbar" style="height:8px;margin-bottom:12px">${cnt.map(c => `<i style="width:${(c.n / Math.max(total, 1)) * 100}%;background:var(--st-${c.s.id})" title="${c.s.name}: ${c.n}"></i>`).join('')}</div>
             <div class="row" style="flex-wrap:wrap;gap:14px;font-size:12.5px">${cnt.map(c => `<button class="row" style="gap:5px" data-a="goFilteredList" data-id="${p.id}" data-st="${c.s.id}">${stIcon(c.s.id, 12)}<span class="muted">${c.s.name}</span><b class="num" style="font-weight:600">${c.n}</b></button>`).join('')}</div>
           </div></section>
         <section class="panel"><div class="panel-h"><h2>Coming up</h2><div class="acts"><button class="btn btn-sm btn-ghost" data-a="go" data-r="project" data-id="${p.id}" data-tab="list">View list</button></div></div>${soon.map(t => miniRow(t, { noProj: true })).join('') || empty('circle-check', 'Nothing scheduled', 'Tasks with due dates will show up here.', '', 'sm')}</section>
+        ${movedPanel(p, moved.done + moved.cancelled)}
       </div>
       <div class="stack">
         <section class="panel"><div class="panel-h"><h2>Details</h2></div><div class="panel-b"><dl class="kv">

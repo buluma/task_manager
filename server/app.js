@@ -11,8 +11,11 @@ import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } 
 import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
 import { createNotification, listNotifications, setRead } from './notifications.js';
 import { addAgent, findAgent, listAgents } from './agents.js';
-import { changeTask } from '../src/core/tasks.js';
+import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
+import { pruneHistory } from '../src/core/history.js';
+import { summarizeClosed } from '../src/core/closed-totals.js';
+import { bringBack, checkClosed, dropStored, emptyClosed, findStored, moveClosed, reconcileSave, searchStored, withStored } from './closed.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
 import { changeLabel, createLabel, deleteLabel, listLabels } from './labels.js';
@@ -62,7 +65,9 @@ const CSP = [
    sync, and /api/files and /files/ for the images comments show, so every request must also use a configured Host. Uploaded images
    go to `filesDir`, a files/ folder beside the data file unless given; `backupsDir` (backups/ beside it) holds the
    daily snapshots, whose images are kept as long as the snapshots are. `githubToken` is for PR states (github.js); `prStates`
-   and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. */
+   and `pulls` replace the GitHub lookups in tests, or `githubFetch` the network under them. `closedDays` (GR8R_CLOSED_DAYS)
+   turns on moving tasks closed that many days ago into closed.json beside the data file (closed.js); unset, nothing
+   moves, but tasks already moved are still read, brought back and reconciled. */
 export function createApp({
   dataFile,
   distDir,
@@ -75,8 +80,31 @@ export function createApp({
   githubFetch = globalThis.fetch,
   prStates,
   pulls,
+  closedDays,
 }) {
   let current = readStored(dataFile);
+  const closedFile = path.join(path.dirname(dataFile), 'closed.json');
+  let closed = emptyClosed();
+  // An unreadable closed.json may hold the only copy of the tasks in it: keep it as it is and move nothing more.
+  let closedBroken = false;
+  try {
+    closed = checkClosed(JSON.parse(fs.readFileSync(closedFile, 'utf8')));
+  } catch (e) {
+    if (e.code !== 'ENOENT') {
+      closedBroken = true;
+      console.error(`unreadable ${closedFile}, moving closed tasks is off until it is fixed: ${e.message}`);
+    }
+  }
+  // data.closedTotals is there only while something has moved, so a workspace that never moves anything is unchanged.
+  const setTotals = (d, totals) => {
+    if (totals && Object.keys(totals).length) d.closedTotals = totals;
+    else delete d.closedTotals;
+  };
+  const saveClosed = next => {
+    if (closedBroken) throw new ApiError(503, `${closedFile} is unreadable; fix or restore it first`);
+    writeStored(closedFile, next);
+    closed = next;
+  };
   const trustedHosts = new Set(allowedHosts.map(normalizeHostname).filter(Boolean));
 
   /* GitHub refusing or unreachable (github.js) stops PR states, the PR finder and the merge check. The first failure
@@ -187,15 +215,41 @@ export function createApp({
       return json(res, 400, { error: 'expected { baseRev: integer, state: { data: { tasks } } }' });
     const rev = current?.rev ?? 0;
     if (body.baseRev !== rev) return json(res, 409, { rev });
+    // A tab may still hold tasks moved to closed.json since it loaded, or depend on one: settle those first, so
+    // its save is not refused (which it would retry for ever). A malformed save is left for normalizeState to report.
+    const incoming = structuredClone(body.state);
+    let store = { ...closed };
+    let reopened = [];
+    try {
+      reopened = reconcileSave(incoming.data, store);
+    } catch {
+      // Discard anything it changed before failing; the store is then written only from a complete reconcile.
+      store = { ...closed };
+      reopened = [];
+    }
     let state;
     try {
-      state = normalizeState(body.state);
+      state = normalizeState(incoming);
     } catch (e) {
       throw new ApiError(400, e.message);
     }
+    // The counts of the moved tasks are the server's, whatever the save sends (closed-totals.js).
+    // Unreadable closed.json: the store read as empty, so keep the counts the state already has.
+    setTotals(state.data, closedBroken ? current?.state.data.closedTotals : summarizeClosed(store.tasks.filter(t => !reopened.includes(t.id))));
+    // closed.json gains what leaves the save before the state is written, and loses what came back after it, so a
+    // crash between the writes leaves a task in both files (which the next save or move settles), never in neither.
+    if (store.tasks !== closed.tasks || store.comments !== closed.comments) saveClosed(store);
+    // Date closed tasks from their activity before old activity is pruned.
+    backfillClosedAt(state.data);
+    pruneHistory(state.data, now().getTime());
     const next = { rev: rev + 1, state };
     writeStored(dataFile, next);
     current = next;
+    if (reopened.length) {
+      const after = { ...closed };
+      dropStored(after, reopened);
+      saveClosed(after);
+    }
     return json(res, 200, { rev: current.rev });
   }
 
@@ -208,6 +262,8 @@ export function createApp({
     if (actor) state.data.actor = actor;
     const result = change(state.data, state.prefs, localIso(now()), now().getTime());
     delete state.data.actor;
+    backfillClosedAt(state.data);
+    pruneHistory(state.data, now().getTime());
     const next = { rev: current.rev + 1, state };
     writeStored(dataFile, next);
     current = next;
@@ -238,6 +294,41 @@ export function createApp({
     if (!rollCycles(structuredClone(current.state.data.tasks), cur)) return;
     mutateAs(undefined, d => rollCycles(d.tasks, cur));
   }
+  /* Moves tasks closed more than closedDays ago into closed.json (closed.js). index.js runs it at start and every few
+     hours. closed.json is written before the state, so a crash leaves them in both, never in neither. Returns the
+     keys moved; nothing is written when nothing moves. */
+  function moveClosedWork() {
+    if (!closedDays || closedBroken || !current) return [];
+    // Tasks stored before closedAt existed are dated on the next write; date a copy here so they count as due.
+    const probe = { tasks: structuredClone(current.state.data.tasks), activity: current.state.data.activity };
+    backfillClosedAt(probe);
+    const cutoff = now().getTime() - closedDays * 864e5;
+    const due = probe.tasks.some(t => (t.status === 'done' || t.status === 'cancelled') && !t.archived && t.closedAt != null && t.closedAt < cutoff);
+    if (!due) return [];
+    return mutateAs(undefined, d => {
+      backfillClosedAt(d);
+      const store = { ...closed };
+      const keys = moveClosed(d, store, now().getTime(), closedDays);
+      setTotals(d, summarizeClosed(store.tasks));
+      if (keys.length) saveClosed(store);
+      return keys;
+    });
+  }
+  /* A write to a task that was moved to closed.json brings it back first (the state is written before closed.json
+     drops it); reads of one are answered from the store (withStored) without bringing it back. */
+  function bringBackForWrite(key) {
+    if (!current || current.state.data.tasks.some(t => t.key.toLowerCase() === String(key).toLowerCase())) return;
+    const stored = findStored(closed, key);
+    if (!stored) return;
+    mutateAs(undefined, d => {
+      bringBack(d, closed, stored);
+      setTotals(d, summarizeClosed(closed.tasks.filter(t => t.id !== stored.id)));
+    });
+    const after = { ...closed };
+    dropStored(after, [stored.id]);
+    saveClosed(after);
+  }
+  const taskView = key => withStored(needState().data, closed, key);
   const needState = () => {
     if (!current) throw new ApiError(409, 'no workspace yet: open the app once so it can save its starting state');
     return current.state;
@@ -252,7 +343,7 @@ export function createApp({
     } catch (e) {
       if (e.code !== 'ENOENT') throw e;
     }
-    for (const f of [`${dataFile}.bak`, ...snaps.map(f => path.join(backupsDir, f))]) {
+    for (const f of [`${dataFile}.bak`, closedFile, `${closedFile}.bak`, ...snaps.map(f => path.join(backupsDir, f))]) {
       try {
         texts.push(fs.readFileSync(f, 'utf8'));
       } catch (e) {
@@ -290,6 +381,20 @@ export function createApp({
     if (what === 'files' && parts.length === 1) {
       allow('POST');
       return json(res, 201, { file: await readImage(req) });
+    }
+    /* Tasks moved to closed.json (closed.js), for the app's "Older closed work" lists, search and moved-task view.
+       Read-only and open like /api/state, which they were part of: they hold nothing it didn't. */
+    if (what === 'closed' && parts.length === 1) {
+      allow('GET');
+      const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
+      const project = url.searchParams.get('project') || undefined;
+      return json(res, 200, searchStored(closed, needState().data, { project, q: url.searchParams.get('q') || undefined, limit }));
+    }
+    if (what === 'closed' && parts.length === 2) {
+      allow('GET');
+      const t = findStored(closed, key);
+      if (!t || needState().data.tasks.some(x => x.id === t.id)) throw new ApiError(404, `no moved task ${key}`);
+      return json(res, 200, { task: t, comments: closed.comments.filter(c => c.task === t.id) });
     }
     authorize(req, res);
     rollDue();
@@ -414,11 +519,17 @@ export function createApp({
       const body = await readJson(req, 'priority');
       return json(res, 200, { priority: mutate(d => patchPriority(d, key, body)) });
     }
+    if (what === 'tasks' && parts.length >= 2 && method !== 'GET') bringBackForWrite(key);
     if (what === 'tasks' && parts.length === 1) {
       allow('GET', 'POST');
       if (method === 'GET') {
         const s = needState();
-        return json(res, 200, { tasks: listTasks(s.data, s.prefs, url.searchParams, localIso(now())) });
+        // ?moved=1 lists the tasks moved to closed.json instead, with the same filters.
+        const moved = url.searchParams.get('moved');
+        const params = new URLSearchParams(url.searchParams);
+        params.delete('moved');
+        const data = moved ? { ...s.data, tasks: closed.tasks, comments: closed.comments } : s.data;
+        return json(res, 200, { tasks: listTasks(data, s.prefs, params, localIso(now())) });
       }
       const body = await readJson(req, 'task');
       return json(res, 201, { task: mutate((d, p, today, t) => createTask(d, p, today, body, t)) });
@@ -436,7 +547,7 @@ export function createApp({
     }
     if (what === 'tasks' && parts[2] === 'deps' && parts.length === 3) {
       allow('GET', 'POST');
-      if (method === 'GET') return json(res, 200, listDeps(needState().data, key));
+      if (method === 'GET') return json(res, 200, listDeps(taskView(key), key));
       const body = await readJson(req, 'dependency');
       return json(res, 201, { deps: mutate((d, p, today, t) => addDep(d, key, body, t)) });
     }
@@ -458,7 +569,7 @@ export function createApp({
     }
     if (what === 'tasks' && parts[2] === 'comments' && parts.length === 3) {
       allow('GET', 'POST');
-      if (method === 'GET') return json(res, 200, { comments: listComments(needState().data, key) });
+      if (method === 'GET') return json(res, 200, { comments: listComments(taskView(key), key) });
       const body = await readJson(req, 'comment');
       return json(res, 201, { comment: mutate((d, p, today, t) => addComment(d, key, body, t)) });
     }
@@ -470,7 +581,7 @@ export function createApp({
     }
     if (what === 'tasks' && parts.length === 2) {
       allow('GET', 'PATCH', 'DELETE');
-      if (method === 'GET') return json(res, 200, { task: findTask(needState().data, key) });
+      if (method === 'GET') return json(res, 200, { task: findTask(taskView(key), key) });
       if (method === 'DELETE') {
         if (url.searchParams.get('purge')) return json(res, 200, { task: mutate(d => purgeTask(d, key)) });
         return json(res, 200, { task: mutate((d, p, today, t) => archiveTask(d, key, t)) });
@@ -684,6 +795,7 @@ export function createApp({
   });
   server.closeMergedReviews = closeMergedReviews;
   server.syncProjectPrs = syncProjectPrs;
+  server.moveClosedWork = moveClosedWork;
   return server;
 }
 

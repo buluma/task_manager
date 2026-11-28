@@ -9,6 +9,9 @@ import { hasPending, initialize, needsSeed, push, stage } from './sync.js';
 import { cycleStart } from './cycles.js';
 import { inWorkspace, isWorkspace } from './workspaces.js';
 import { read, write } from './persist.js';
+import { pruneHistory } from './history.js';
+import { addClosed } from './closed-totals.js';
+import { backfillClosedAt } from './tasks.js';
 
 export const STORE_KEY = 'gr8r.v2';
 /* The workspace this device shows (personal, work or all), kept apart from the synced state so each device has its own. */
@@ -110,6 +113,8 @@ export function cache() {
 }
 export let _saveT;
 export function save() {
+  backfillClosedAt(S.data); // before pruning, which drops the activity it dates from
+  pruneHistory(S.data, Date.now());
   cache();
   const state = structuredClone(snapshot());
   stage(state);
@@ -150,17 +155,30 @@ export const projectHere = p => canSee(p) && inView(p);
 export const eventsHere = () => D().events.filter(e => !e.project || projectHere(proj(e.project)));
 export const activityHere = () =>
   D().activity.filter(a => (a.project ? projectHere(proj(a.project)) : a.task ? projectHere(proj(task(a.task)?.project)) : true));
-export const notifsHere = () => D().notifs.filter(n => !n.task || projectHere(proj(task(n.task)?.project)));
+// An item whose task moved to closed.json is placed by the project the move recorded on it; one whose task is gone
+// with no project recorded (deleted) can't be placed in a workspace, so it stays hidden.
+export const notifsHere = () => D().notifs.filter(n => !n.task || projectHere(proj(task(n.task)?.project ?? n.project)));
 export const archivedTasksHere = () => D().tasks.filter(t => t.archived && projectHere(proj(t.project)) && !proj(t.project).archived);
 export const archivedProjectsHere = () => D().projects.filter(p => p.archived && projectHere(p));
 /* Done and cancelled are the two finished states; everything else is still open. */
 export const isOpen = t => t.status !== 'done' && t.status !== 'cancelled';
 export const isOver = t => t.due && isOpen(t) && diffD(parse(t.due), TODAY) < 0;
 export const commentsOf = tid => D().comments.filter(c => c.task === tid);
+/* Counts of tasks the server moved to closed.json (closed-totals.js): for one project, or for every project this
+   page can see (the same projects allTasks draws from). */
+export const closedOf = pid => addClosed(D().closedTotals, [pid]);
+export const closedHere = () =>
+  addClosed(
+    D().closedTotals,
+    D()
+      .projects.filter(p => canSee(p) && inView(p))
+      .map(p => p.id),
+  );
 export function progressOf(pid) {
   const ts = tasksOf(pid).filter(t => t.status !== 'cancelled');
-  if (!ts.length) return 0;
-  return Math.round((ts.filter(t => t.status === 'done').length / ts.length) * 100);
+  const moved = closedOf(pid).done;
+  if (!ts.length && !moved) return 0;
+  return Math.round(((ts.filter(t => t.status === 'done').length + moved) / (ts.length + moved)) * 100);
 }
 export function taskProg(t) {
   if (t.status === 'done') return 100;

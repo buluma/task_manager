@@ -224,7 +224,7 @@ export function createTask(data, prefs, today, input, now) {
     changeCtx(data, now),
   );
   joinProject(data, p);
-  if (completed) t.completedAt = completedStamp(completed);
+  if (completed) t.completedAt = t.closedAt = completedStamp(completed);
   return t;
 }
 
@@ -246,6 +246,7 @@ export function patchTask(data, prefs, today, key, input, now) {
   }
   if (completed !== undefined) {
     t.completedAt = completed ? completedStamp(completed) : null;
+    if (completed) t.closedAt = t.completedAt;
     t.updated = now;
   }
   return { task: t, next };

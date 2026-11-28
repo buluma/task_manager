@@ -1,0 +1,261 @@
+import { test, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from './app.js';
+
+/* The closed store wired into the server: moving, reads and writes of a moved task, and saves from a tab. */
+const NOW = new Date(2026, 10, 28, 12, 0, 0);
+const DAY = 864e5;
+const ago = d => NOW.getTime() - d * DAY;
+const IMG = `${'c'.repeat(64)}.png`;
+const fixture = () => ({
+  data: {
+    me: 'm1',
+    members: [{ id: 'm1', name: 'Me', role: 'Owner' }],
+    projects: [{ id: 'p1', key: 'GR', seq: 2, name: 'Tasks', status: 'active', members: ['m1'] }],
+    tasks: [
+      {
+        id: 't1',
+        key: 'GR-1',
+        project: 'p1',
+        title: 'old',
+        status: 'done',
+        priority: 'none',
+        labels: [],
+        subtasks: [],
+        deps: [],
+        closedAt: ago(40),
+        created: ago(50),
+        updated: ago(40),
+      },
+      {
+        id: 't2',
+        key: 'GR-2',
+        project: 'p1',
+        title: 'open',
+        status: 'todo',
+        priority: 'none',
+        labels: [],
+        subtasks: [],
+        deps: ['t1'],
+        created: ago(50),
+        updated: ago(1),
+      },
+    ],
+    comments: [{ id: 'c1', task: 't1', by: 'm1', at: ago(41), text: `done ![shot](/files/${IMG})` }],
+    activity: [],
+    notifs: [],
+  },
+  prefs: { weekStart: 1 },
+});
+
+let dir, dataFile, closedFile, server, base, app;
+const start = async (opts = {}) => {
+  app = createApp({ dataFile, distDir: dir, now: () => NOW, ...opts });
+  server = app;
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+};
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gr8r-'));
+  dataFile = path.join(dir, 'state.json');
+  closedFile = path.join(dir, 'closed.json');
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state: fixture() }));
+});
+afterEach(async () => {
+  if (server?.listening) await new Promise(r => server.close(r));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const call = async (method, url, body) => {
+  const r = await fetch(base + url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, body: await r.json() };
+};
+const stored = () => JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+const closed = () => JSON.parse(fs.readFileSync(closedFile, 'utf8'));
+const ids = l => l.map(x => x.id);
+
+test('moving is off unless closedDays is set', async () => {
+  await start();
+  assert.deepEqual(app.moveClosedWork(), []);
+  assert.equal(fs.existsSync(closedFile), false);
+  assert.equal(stored().rev, 1);
+});
+
+test('the move job takes old closed tasks and their comments out of the state into closed.json', async () => {
+  await start({ closedDays: 30 });
+  assert.deepEqual(app.moveClosedWork(), ['GR-1']);
+  const s = stored();
+  assert.equal(s.rev, 2);
+  assert.deepEqual(ids(s.state.data.tasks), ['t2']);
+  assert.deepEqual(s.state.data.tasks[0].deps, []);
+  assert.deepEqual(s.state.data.comments, []);
+  assert.deepEqual(ids(closed().tasks), ['t1']);
+  assert.deepEqual(ids(closed().comments), ['c1']);
+  assert.deepEqual(app.moveClosedWork(), [], 'nothing left to move, and nothing written');
+  assert.equal(stored().rev, 2);
+});
+
+test('the move job also takes tasks stored before closedAt existed, dating them first', async () => {
+  const state = fixture();
+  delete state.data.tasks[0].closedAt;
+  state.data.tasks[0].completedAt = ago(45);
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
+  await start({ closedDays: 30 });
+  assert.deepEqual(app.moveClosedWork(), ['GR-1']);
+  assert.equal(closed().tasks[0].closedAt, ago(45));
+});
+
+test('reads of a moved task are answered from the store without changing anything', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const t = await call('GET', '/api/tasks/GR-1');
+  assert.equal(t.status, 200);
+  assert.equal(t.body.task.title, 'old');
+  const c = await call('GET', '/api/tasks/gr-1/comments');
+  assert.equal(c.status, 200);
+  assert.deepEqual(ids(c.body.comments), ['c1']);
+  assert.equal((await call('GET', '/api/tasks/GR-1/deps')).status, 200);
+  assert.equal(stored().rev, 2);
+  assert.equal((await call('GET', '/api/tasks/GR-404')).status, 404);
+});
+
+test('a write to a moved task brings it back with its comments first', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const r = await call('PATCH', '/api/tasks/GR-1', { status: 'todo' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.task.status, 'todo');
+  const d = stored().state.data;
+  assert.ok(d.tasks.some(t => t.id === 't1'));
+  assert.deepEqual(ids(d.comments), ['c1']);
+  assert.deepEqual(closed().tasks, []);
+  assert.deepEqual(closed().comments, []);
+  const c = await call('POST', '/api/tasks/GR-1/comments', { text: 'back again' });
+  assert.equal(c.status, 201);
+});
+
+test('commenting on a moved task that stays closed brings it back; the next move takes it out again', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  assert.equal((await call('POST', '/api/tasks/GR-1/comments', { text: 'a late note' })).status, 201);
+  assert.ok(stored().state.data.tasks.some(t => t.id === 't1'));
+  assert.deepEqual(app.moveClosedWork(), ['GR-1']);
+  assert.deepEqual(
+    closed()
+      .comments.map(c => c.text)
+      .sort(),
+    ['a late note', `done ![shot](/files/${IMG})`],
+  );
+});
+
+test('a save that still holds a moved task: closed stays in the store, reopened comes back', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const save = fixture();
+  save.data.tasks[0].title = 'renamed in the tab';
+  save.data.comments.push({ id: 'c2', task: 't1', by: 'm1', at: ago(0), text: 'from the tab' });
+  let r = await call('PUT', '/api/state', { baseRev: 2, state: save });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(ids(stored().state.data.tasks), ['t2']);
+  assert.equal(closed().tasks[0].title, 'renamed in the tab');
+  assert.deepEqual(ids(closed().comments).sort(), ['c1', 'c2']);
+
+  const reopen = fixture();
+  reopen.data.tasks[0].status = 'todo';
+  reopen.data.comments = [];
+  r = await call('PUT', '/api/state', { baseRev: 3, state: reopen });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const d = stored().state.data;
+  assert.ok(d.tasks.some(t => t.id === 't1' && t.status === 'todo'));
+  assert.deepEqual(ids(d.comments).sort(), ['c1', 'c2']);
+  assert.deepEqual(closed().tasks, []);
+});
+
+test('a save keeping a dependency on a moved task is accepted, without the dependency', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const save = fixture();
+  save.data.tasks = [save.data.tasks[1]]; // the tab dropped t1 but t2 still depends on it
+  save.data.comments = [];
+  const r = await call('PUT', '/api/state', { baseRev: 2, state: save });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(stored().state.data.tasks[0].deps, []);
+});
+
+test('an unreadable closed.json is never overwritten, and nothing more is moved into it', async () => {
+  fs.writeFileSync(closedFile, '{"tasks": [ broken');
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    await start({ closedDays: 30 });
+    assert.deepEqual(app.moveClosedWork(), []);
+  } finally {
+    errors.mock.restore();
+  }
+  assert.match(errors.mock.calls.map(c => c.arguments.join(' ')).join('\n'), /closed\.json/);
+  assert.equal(fs.readFileSync(closedFile, 'utf8'), '{"tasks": [ broken');
+  assert.ok(stored().state.data.tasks.some(t => t.id === 't1'));
+});
+
+test('an image only a moved comment shows is still in use', async () => {
+  fs.mkdirSync(path.join(dir, 'files'));
+  fs.writeFileSync(path.join(dir, 'files', IMG), 'x');
+  const old = new Date(ago(30));
+  fs.utimesSync(path.join(dir, 'files', IMG), old, old);
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const r = await call('GET', '/api/files/unreferenced');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.files, []);
+});
+
+test('the state carries the counts of the moved tasks, kept right through moves, writes and saves', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const totals = () => stored().state.data.closedTotals;
+  assert.deepEqual(totals(), { p1: { done: 1, cancelled: 0, members: {}, cycles: {} } });
+
+  const save = stored().state;
+  save.data.closedTotals = { p1: { done: 99, cancelled: 0, members: {}, cycles: {} } }; // a tab's stale or edited copy
+  assert.equal((await call('PUT', '/api/state', { baseRev: 2, state: save })).status, 200);
+  assert.equal(totals().p1.done, 1, 'the server sets them, whatever a save sends');
+
+  assert.equal((await call('PATCH', '/api/tasks/GR-1', { status: 'todo' })).status, 200);
+  assert.equal(totals(), undefined, 'brought back: nothing moved is left to count');
+});
+
+test('the app reads moved tasks through the open /api/closed; the CLI lists them with the token', async () => {
+  await start({ closedDays: 30, token: 'secret' });
+  app.moveClosedWork();
+  const get = async (url, auth) => {
+    const r = await fetch(base + url, { headers: auth ? { authorization: 'Bearer secret' } : {} });
+    return { status: r.status, body: await r.json() };
+  };
+  const list = await get('/api/closed?project=GR&q=old');
+  assert.equal(list.status, 200, 'open, like /api/state');
+  assert.deepEqual(
+    list.body.tasks.map(t => t.key),
+    ['GR-1'],
+  );
+  assert.equal(list.body.total, 1);
+  assert.deepEqual((await get('/api/closed?q=nothing-matches')).body, { total: 0, tasks: [] });
+  const one = await get('/api/closed/gr-1');
+  assert.equal(one.status, 200);
+  assert.equal(one.body.task.key, 'GR-1');
+  assert.deepEqual(
+    one.body.comments.map(c => c.id),
+    ['c1'],
+  );
+  assert.equal((await get('/api/closed/GR-2')).status, 404, 'a task still in the state is not a moved one');
+  assert.equal((await get('/api/tasks?moved=1')).status, 401);
+  const cli = await get('/api/tasks?moved=1&status=done', true);
+  assert.equal(cli.status, 200);
+  assert.deepEqual(
+    cli.body.tasks.map(t => t.key),
+    ['GR-1'],
+  );
+  assert.deepEqual((await get('/api/tasks?moved=1&status=cancelled', true)).body.tasks, []);
+  assert.equal(stored().rev, 2, 'reads change nothing');
+});

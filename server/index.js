@@ -21,8 +21,16 @@ const allowedHosts = (process.env.GR8R_ALLOWED_HOSTS || 'localhost,127.0.0.1,::1
   .map(host => host.trim())
   .filter(Boolean);
 const githubToken = process.env.GR8R_GITHUB_TOKEN || undefined;
+/* Tasks closed this many days ago move out of the synced state into closed.json beside it (closed.js). Unset, nothing
+   moves; a value that is not a positive whole number is reported and also moves nothing. */
+const closedEnv = process.env.GR8R_CLOSED_DAYS;
+let closedDays;
+if (closedEnv) {
+  if (/^[1-9]\d*$/.test(closedEnv)) closedDays = Number(closedEnv);
+  else console.error(`GR8R_CLOSED_DAYS must be a positive whole number of days, not "${closedEnv}": closed tasks will not be moved`);
+}
 
-const app = createApp({ dataFile, distDir, token, allowedHosts, githubToken });
+const app = createApp({ dataFile, distDir, token, allowedHosts, githubToken, closedDays });
 await listenAll(app, port, hosts);
 
 /* The PR finder links PRs in each project's repo to the tasks they name and moves a task to Review when its PR opens;
@@ -40,5 +48,19 @@ const syncPrs = async () => {
 };
 setInterval(syncPrs, PR_SYNC_MS);
 syncPrs();
+
+const CLOSED_MOVE_MS = 6 * 3600e3;
+const moveClosed = () => {
+  try {
+    const keys = app.moveClosedWork();
+    if (keys.length) console.log(`Closed: moved ${keys.length} tasks closed more than ${closedDays} days ago to closed.json: ${keys.join(', ')}`);
+  } catch (e) {
+    console.error(`Moving closed tasks failed: ${e.message}`);
+  }
+};
+if (closedDays) {
+  setInterval(moveClosed, CLOSED_MOVE_MS);
+  moveClosed();
+}
 
 console.log(`gr8r listening on ${hosts.map(h => `http://${h}:${port}`).join(' and ')}, data in ${dataFile}${token ? ', API token required' : ''}`);

@@ -3,6 +3,7 @@ import { ago, esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { D, S, allTasks, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
 import { av, empty, hl, pIcon, pStatus, stIcon } from '../ui/helpers.js';
+import { movedList, movedRows } from '../ui/moved.js';
 
 export function searchAll(q) {
   q = (q || '').trim().toLowerCase();
@@ -84,5 +85,15 @@ export function pageSearch() {
             )
           : `<div class="panel">${empty('search-x', 'No results found', `Nothing matches “${q}”. Check the spelling or try a broader term.`, `<button class="btn btn-secondary btn-sm" data-a="setSearch" data-q="">Clear search</button>`)}</div>`
     }
+    ${movedSection(q, cat)}
   </div>`;
+}
+
+/* Tasks the server moved to closed.json that match, read from it (ui/moved.js): under All and Tasks. */
+function movedSection(q, cat) {
+  if (!q || (cat !== 'all' && cat !== 'tasks')) return '';
+  const r = movedList({ q, limit: 20 });
+  const rows = r ? movedRows(r.tasks) : '';
+  if (!rows) return '';
+  return `<section style="margin-bottom:22px"><div class="eyebrow" style="margin-bottom:6px">Older closed work · ${r.total}</div><div class="panel" style="overflow:hidden;padding:4px 10px">${rows}</div></section>`;
 }

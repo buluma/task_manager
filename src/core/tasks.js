@@ -78,6 +78,7 @@ export function addTask(data, p, fields, ctx) {
     project: p.id,
   };
   t.key = fields.key || nextKey(p);
+  if (isClosed(t.status) && t.closedAt == null) t.closedAt = ctx.now;
   data.tasks.push(t);
   log(data, ctx, 'created', t);
   return t;
@@ -87,7 +88,7 @@ export function addTask(data, p, fields, ctx) {
 function scheduleNext(data, t, ctx) {
   const due = nextDue(t.due, t.recur);
   const copy = structuredClone(t);
-  for (const k of ['id', 'key', 'completedAt', 'prevStatus', 'created', 'updated', 'order']) delete copy[k];
+  for (const k of ['id', 'key', 'completedAt', 'closedAt', 'prevStatus', 'created', 'updated', 'order']) delete copy[k];
   return addTask(
     data,
     data.projects.find(p => p.id === t.project),
@@ -97,6 +98,11 @@ function scheduleNext(data, t, ctx) {
 }
 
 const name = s => ST[s]?.name ?? s;
+const isClosed = s => s === 'done' || s === 'cancelled';
+
+/* `closedAt` is when a task was last closed (done or cancelled): set on closing, kept when it moves between done
+   and cancelled, cleared on reopening. Unlike `completedAt` it covers cancelled tasks too, and nothing else bumps
+   it the way later edits bump `updated`. */
 
 /* Applies `patch` to `t`, logging each field that actually changes. Returns `changed` ([{ field, from }], in
    patch order) and `next`, the occurrence scheduled by completing a repeating task, if any. */
@@ -113,6 +119,8 @@ export function changeTask(data, t, patch, ctx) {
     }
     t[k] = nv;
     if (k === 'status') {
+      if (isClosed(nv) && !isClosed(old)) t.closedAt = ctx.now;
+      else if (!isClosed(nv)) t.closedAt = null;
       if (nv === 'done') {
         t.completedAt = ctx.now;
         t.prevStatus = old;
@@ -137,4 +145,33 @@ export function changeTask(data, t, patch, ctx) {
     t.updated = ctx.now;
   }
   return { changed, next };
+}
+
+/* Dates the closed tasks that predate `closedAt` (and clears it on open ones): from the newest activity that closed
+   the task ("completed", or "moved … to Cancelled"), else `completedAt`, else `updated`. Run before old activity is
+   pruned. Returns how many tasks it changed; a second run changes none. */
+export function backfillClosedAt(data) {
+  const missing = new Set();
+  let changed = 0;
+  for (const t of data.tasks) {
+    if (isClosed(t.status)) {
+      if (t.closedAt == null) missing.add(t.id);
+    } else if (t.closedAt != null) {
+      t.closedAt = null;
+      changed++;
+    }
+  }
+  if (!missing.size) return changed;
+  const closedBy = new Map();
+  const toCancelled = `to ${name('cancelled')}`;
+  // Activity is newest first, so the first closing row for a task is its latest close.
+  for (const a of data.activity || [])
+    if (missing.has(a.task) && !closedBy.has(a.task) && (a.verb === 'completed' || (a.verb === 'moved' && String(a.extra).endsWith(toCancelled))))
+      closedBy.set(a.task, a.at);
+  for (const t of data.tasks)
+    if (missing.has(t.id)) {
+      t.closedAt = closedBy.get(t.id) ?? (t.status === 'done' ? t.completedAt : null) ?? t.updated ?? null;
+      changed++;
+    }
+  return changed;
 }

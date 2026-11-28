@@ -43,6 +43,8 @@ Tasks are addressed by key, `PROJECT-N` (`GR-12`), and keys are case-insensitive
 | `file prune [--apply]`            | list uploaded images nothing points to (in no comment, description, Inbox item or backup snapshot) that are more than 7 days old; `--apply` deletes them                                                                 |
 | `file get URL [-o PATH]`          | download an attached image, given its `/files/...` path or full URL from a comment, to `PATH` (default: its name, in the current directory); an existing file is never overwritten                                       |
 
+`list --moved` lists the tasks the server moved to `closed.json` instead (see [server.md](server.md)), with the same filters.
+
 Accepted values:
 
 - **Status:** `backlog`, `todo`, `progress`, `review`, `done`, `cancelled`. Done and cancelled are the two closed states: neither counts as open or overdue, and cancelled tasks are left out of project progress.
@@ -120,6 +122,8 @@ Register an agent once with `gr8r agent add NAME`, then put `--as NAME` on any c
 | `inbox read\|unread ID`                                   | mark one item                                                                                                         |
 
 When an agent comments on or moves a task, you get an Inbox item without it doing anything extra. Your own writes, and backdated comments, raise nothing. Use `--type needs` when an agent is blocked on you: it shows on the Inbox "Needs you" tab and lights the sidebar badge, which `update` items do not.
+
+Read Inbox items are dropped after 30 days and activity after 90; unread items stay until read.
 
 ```bash
 gr8r agent add Claude

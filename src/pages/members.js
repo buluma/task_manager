@@ -2,7 +2,7 @@
 import { ago, esc, minsAgo } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { ROLES } from '../core/constants.js';
-import { D, S, TM, activityHere, allTasks, canSee, isOpen, isOver, me, mem, progressOf, team, teamsList, visibleProjects } from '../core/store.js';
+import { D, S, TM, activityHere, allTasks, canSee, closedHere, isOpen, isOver, me, mem, progressOf, team, teamsList, visibleProjects } from '../core/store.js';
 import { av, avStack, empty, pIcon, pStatus, progBar } from '../ui/helpers.js';
 import { sortTasks } from '../shell/view-engine.js';
 import { actHtml, miniRow } from '../components/task-list.js';
@@ -123,7 +123,7 @@ export function pageMember() {
     <div class="stats" style="margin-bottom:18px">
       <div class="stat"><span class="k">Active projects</span><span class="v">${ps.length}</span></div>
       <div class="stat"><span class="k">Assigned tasks</span><span class="v">${open.length}</span></div>
-      <div class="stat"><span class="k">Completed tasks</span><span class="v">${done.length}</span></div>
+      <div class="stat"><span class="k">Completed tasks</span><span class="v">${done.length + (closedHere().members[m.id] || 0)}</span></div>
       <div class="stat"><span class="k">Overdue</span><span class="v" style="${open.filter(isOver).length ? 'color:var(--red)' : ''}">${open.filter(isOver).length}</span></div>
     </div>
     <div class="grid2"><section class="panel"><div class="tabs" style="padding:0 8px">${[

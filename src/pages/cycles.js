@@ -1,15 +1,15 @@
 /* ---------- CYCLES ---------- */
 import { esc, fmtDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { D, allTasks, currentCycle, isOpen } from '../core/store.js';
+import { D, allTasks, closedHere, currentCycle, isOpen } from '../core/store.js';
 import { cycleEnd, cycleStats, pastCycles } from '../core/cycles.js';
 import { applyView, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 
 const range = id => `${fmtDate(id)} – ${fmtDate(cycleEnd(id))}`;
 
-function pastRow(tasks, id) {
-  const { total, done, carried } = cycleStats(tasks, id);
+function pastRow(tasks, id, moved) {
+  const { total, done, carried } = cycleStats(tasks, id, moved);
   return `<div class="row" style="gap:12px;padding:8px var(--gutter);border-bottom:1px solid var(--divider);font-size:13px">
     <span class="grow">${esc(range(id))}</span>
     <span class="prog green" style="max-width:120px;flex:none;width:120px"><i style="--p:${total ? done / total : 0}"></i></span>
@@ -35,8 +35,9 @@ export function pageCycles() {
     tasks.filter(t => !t.cycle && isOpen(t)),
     v,
   );
-  const { total, done: nDone, carried } = cycleStats(tasks, cur);
-  const past = pastCycles(tasks, cur).slice(0, 8);
+  const moved = closedHere(); // tasks closed long ago, counted but no longer in the app's state
+  const { total, done: nDone, carried } = cycleStats(tasks, cur, moved);
+  const past = pastCycles(tasks, cur, moved).slice(0, 8);
   const me = D().me;
   const groups = [
     { key: 'cycle', name: 'This cycle', html: ic('refresh-cw', 14), tasks: inCycle, set: { cycle: cur, assignee: me } },
@@ -57,6 +58,6 @@ export function pageCycles() {
     <div style="padding:0 var(--gutter) 12px"><div class="prog green"><i style="--p:${total ? nDone / total : 0}"></i></div></div>
     ${viewToolbar(key, { group: false })}
     <div class="list-wrap">${listHtml(groups, key, { cols: ['status', 'priority', 'due', 'cycle'], complete: true, drag: false, keepEmpty: true })}</div>
-    ${past.length ? `<div class="eyebrow" style="padding:20px var(--gutter) 6px">Previous cycles</div>${past.map(id => pastRow(tasks, id)).join('')}` : ''}
+    ${past.length ? `<div class="eyebrow" style="padding:20px var(--gutter) 6px">Previous cycles</div>${past.map(id => pastRow(tasks, id, moved)).join('')}` : ''}
   </div>`;
 }
