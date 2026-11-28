@@ -16,7 +16,7 @@ const BASE = (process.env.GR8R_URL || 'http://127.0.0.1:8787').replace(/\/$/, ''
 const TIMEOUT_MS = Number(process.env.GR8R_TIMEOUT_MS) || 10000;
 const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http://127.0.0.1:8787; token: $GR8R_TOKEN)
 
-  list [--status S] [--priority P] [--project KEY] [--cycle current|none|DATE] [--query TEXT] [--pr yes|no] [--workspace personal|work] [--archived]
+  list [--status S] [--priority P] [--project KEY] [--cycle current|none|DATE] [--query TEXT] [--pr yes|no] [--workspace personal|work] [--archived] [--moved]
   show KEY
   add TITLE [--project KEY] [--status S] [--priority P] [--assignee M] [--due DATE] [--start DATE] [--cycle current|DATE]
             [--label L ...] [--desc TEXT [--markdown]] [--estimate E] [--completed DATE (done tasks)]
@@ -70,6 +70,7 @@ const OPTIONS = {
   cycle: { type: 'string' },
   query: { type: 'string', short: 'q' },
   archived: { type: 'boolean' },
+  moved: { type: 'boolean' },
   pr: { type: 'string' },
   purge: { type: 'boolean' },
   apply: { type: 'boolean' },
@@ -245,6 +246,7 @@ async function main(argv) {
       ])
         if (v[flag]) q.set(name, v[flag]);
       if (v.archived) q.set('archived', '1');
+      if (v.moved) q.set('moved', '1');
       const { tasks } = await api('GET', `/api/tasks?${q}`);
       return out(tasks, tasks.length ? tasks.map(row).join('\n') : 'no tasks');
     }

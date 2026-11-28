@@ -15,7 +15,7 @@ import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
 import { pruneHistory } from '../src/core/history.js';
 import { summarizeClosed } from '../src/core/closed-totals.js';
-import { bringBack, checkClosed, dropStored, emptyClosed, findStored, moveClosed, reconcileSave, withStored } from './closed.js';
+import { bringBack, checkClosed, dropStored, emptyClosed, findStored, moveClosed, reconcileSave, searchStored, withStored } from './closed.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
 import { changeLabel, createLabel, deleteLabel, listLabels } from './labels.js';
@@ -382,6 +382,20 @@ export function createApp({
       allow('POST');
       return json(res, 201, { file: await readImage(req) });
     }
+    /* Tasks moved to closed.json (closed.js), for the app's "Older closed work" lists, search and moved-task view.
+       Read-only and open like /api/state, which they were part of: they hold nothing it didn't. */
+    if (what === 'closed' && parts.length === 1) {
+      allow('GET');
+      const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
+      const project = url.searchParams.get('project') || undefined;
+      return json(res, 200, searchStored(closed, needState().data, { project, q: url.searchParams.get('q') || undefined, limit }));
+    }
+    if (what === 'closed' && parts.length === 2) {
+      allow('GET');
+      const t = findStored(closed, key);
+      if (!t || needState().data.tasks.some(x => x.id === t.id)) throw new ApiError(404, `no moved task ${key}`);
+      return json(res, 200, { task: t, comments: closed.comments.filter(c => c.task === t.id) });
+    }
     authorize(req, res);
     rollDue();
     // Uploaded images nothing points to any more (files.js); a GET only lists them.
@@ -510,7 +524,12 @@ export function createApp({
       allow('GET', 'POST');
       if (method === 'GET') {
         const s = needState();
-        return json(res, 200, { tasks: listTasks(s.data, s.prefs, url.searchParams, localIso(now())) });
+        // ?moved=1 lists the tasks moved to closed.json instead, with the same filters.
+        const moved = url.searchParams.get('moved');
+        const params = new URLSearchParams(url.searchParams);
+        params.delete('moved');
+        const data = moved ? { ...s.data, tasks: closed.tasks, comments: closed.comments } : s.data;
+        return json(res, 200, { tasks: listTasks(data, s.prefs, params, localIso(now())) });
       }
       const body = await readJson(req, 'task');
       return json(res, 201, { task: mutate((d, p, today, t) => createTask(d, p, today, body, t)) });
