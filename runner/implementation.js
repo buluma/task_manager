@@ -175,7 +175,8 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, in
     worktree,
     '/workspace',
     ...(toolchain ? ['--ro-bind', toolchain.node, '/toolchain/bin/node', '--ro-bind', toolchain.bun, '/toolchain/bin/bun'] : []),
-    ...(nodeModules ? ['--ro-bind', nodeModules, '/workspace/node_modules'] : []),
+    // Vite writes its bundled config to node_modules/.vite-temp and fails on a read-only mount, so that directory alone is a throwaway tmpfs.
+    ...(nodeModules ? ['--ro-bind', nodeModules, '/workspace/node_modules', '--tmpfs', '/workspace/node_modules/.vite-temp'] : []),
     ...(installOutput ? ['--ro-bind', toolchain.cache, '/runner/cache', '--bind', installOutput, '/runner/dependencies'] : []),
     '--chdir',
     '/workspace',
@@ -238,6 +239,8 @@ export async function withToolchain(worktree, toolchain, use) {
     } catch {
       throw new DependencyInstallFailed(toolchain.cache);
     }
+    // The sandbox mounts a tmpfs here, and a read-only node_modules cannot gain the mountpoint later.
+    await mkdir(join(dir, '.vite-temp'));
     return await use({ toolchain: paths, nodeModules: dir });
   } finally {
     await rm(dir, { recursive: true, force: true });
