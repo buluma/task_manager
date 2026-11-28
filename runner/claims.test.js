@@ -102,7 +102,9 @@ for (let i = 1; i < phases.length; i++) {
     await exited;
     stages[to].recover = () => ({ worktree: '/worktree' });
     await tick();
-    assert.deepEqual((await readClaims(file)).t1, { ...claim, phase: to, worktree: '/worktree', workerIdentity: null });
+    const { activityAt, ...settled } = (await readClaims(file)).t1;
+    assert.ok(Number.isSafeInteger(activityAt) && activityAt > claim.startedAt);
+    assert.deepEqual(settled, { ...claim, taskKey: task.key, phase: to, worktree: '/worktree', workerIdentity: null });
   });
 }
 

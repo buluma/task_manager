@@ -21,7 +21,7 @@ function worktreePath(dir, runId) {
   return resolve(dir, 'worktrees', runId);
 }
 
-function runLogPath(worktree) {
+export function runLogPath(worktree) {
   return resolve(worktree, '../../runs', `${basename(worktree)}.log`);
 }
 
@@ -306,10 +306,35 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
     child.once('close', (code, signal) => resolve({ code, signal }));
   });
   let logError;
+  let activityError;
+  let pendingActivity;
+  let activityWrite;
+  let workerCheckpoint;
+  async function flushActivity() {
+    try {
+      await workerCheckpoint;
+      // Keep one write in flight and retain the latest timestamp from any output
+      // that arrives during it, without queuing or retaining the output itself.
+      while (pendingActivity !== undefined) {
+        const activityAt = pendingActivity;
+        pendingActivity = undefined;
+        await checkpoint({ activityAt });
+      }
+    } catch (error) {
+      activityError = error;
+      child.kill();
+    } finally {
+      activityWrite = undefined;
+    }
+  }
   const capture = () => {
     // Each stream has its own budget so flooding stdout cannot crowd out stderr.
     let remaining = MAX_LOG_STREAM - TRUNCATED_LOG.length;
     return chunk => {
+      if (chunk.length && !activityError) {
+        pendingActivity = Date.now();
+        activityWrite ??= Promise.resolve().then(flushActivity);
+      }
       if (remaining < 0 || logError) return;
       try {
         if (chunk.length) writeFileSync(log.fd, chunk.subarray(0, remaining));
@@ -321,13 +346,14 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
       }
     };
   };
-  child.stdout.on('data', capture());
-  child.stderr.on('data', capture());
   // Observe spawn errors while waiting for the durable checkpoint.
   completion.catch(() => {});
   child.stdin.on('error', () => {}); // An early worker exit is reported through its exit status.
   try {
-    if (child.pid) await checkpoint({ pid: child.pid, worktree, baseCommit });
+    if (child.pid) workerCheckpoint = checkpoint({ pid: child.pid, worktree, baseCommit });
+    child.stdout.on('data', capture());
+    child.stderr.on('data', capture());
+    await workerCheckpoint;
     child.stdin.end(
       [
         'Implement the reviewed brief below in the current checkout.',
@@ -338,11 +364,16 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
       ].join('\n'),
     );
     const { code, signal } = await completion;
+    await activityWrite;
+    if (activityError) throw activityError;
     if (logError) throw logError;
     if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
   } catch (error) {
     child.kill();
+    child.stdout.resume();
+    child.stderr.resume();
     await completion.catch(() => {});
+    await activityWrite;
     throw error;
   } finally {
     await log.close();

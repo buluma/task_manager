@@ -6,11 +6,28 @@ import { runClaimTick, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
 import { createPublishStages, validPublishRepo } from './publish.js';
 import { createClaude, createReviewStages } from './review.js';
+import { runnerStatus } from './status.js';
+
+const help = `Usage: node runner/index.js [status]
+  (no command)  Run one pickup tick
+  status        Show the runner's current claim and worker status (read-only)
+  -h, --help    Show this help`;
 
 async function main() {
   const dir = join(homedir(), '.gr8r', 'runner');
-  const config = await readConfig(join(dir, 'config.json'));
   const claims = join(dir, 'claims.json');
+  const args = process.argv.slice(2);
+  if (args.length === 1 && ['-h', '--help', 'help'].includes(args[0])) return console.log(help);
+  if (args.length === 1 && args[0] === 'status') {
+    try {
+      console.log(await runnerStatus(dir, claims));
+    } catch {
+      throw new Error('Could not read runner status');
+    }
+    return;
+  }
+  if (args.length) throw new Error('Unknown command. See --help.');
+  const config = await readConfig(join(dir, 'config.json'));
   loadRepoEnv();
   const base = process.env.GR8R_URL || 'http://127.0.0.1:8787';
   const token = process.env.GR8R_TOKEN;

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { readClaims, runClaimTick } from './claims.js';
+import { runCodex } from './implementation.js';
+
+const exec = promisify(execFile);
+const cli = new URL('./index.js', import.meta.url);
+const secret = 'fixture-secret-not-for-status';
+const processFixture = { skip: process.platform !== 'linux' && 'requires Linux worker identity' };
+
+async function fixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'gr8r-status-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, '.gr8r', 'runner');
+  const claims = join(dir, 'claims.json');
+  const state = join(dir, '..', 'state.json');
+  const log = join(dir, 'runs', 'run-1-0.log');
+  await mkdir(join(dir, 'runs'), { recursive: true });
+  await writeFile(state, JSON.stringify({ tasks: [{ key: 'GR-1', description: secret }] }));
+  await writeFile(join(dir, 'runner.env'), `GR8R_TOKEN=${secret}\n`);
+  return { home, dir, claims, state, log };
+}
+
+async function snapshot({ claims, state, dir }) {
+  return Promise.all([
+    readdir(dir),
+    ...[claims, state].map(async file => {
+      try {
+        return [await readFile(file), (await stat(file, { bigint: true })).mtimeNs];
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      }
+    }),
+  ]);
+}
+
+async function status(files, command = 'status') {
+  const before = await snapshot(files);
+  try {
+    const { stdout, stderr } = await exec(process.execPath, [cli.pathname, command], {
+      env: { ...process.env, HOME: files.home, GR8R_TOKEN: '', GR8R_RUNNER_GITHUB_TOKEN: secret },
+    });
+    assert.equal(stderr, '');
+    return stdout;
+  } finally {
+    assert.deepEqual(await snapshot(files), before);
+  }
+}
+
+async function claimFixture(files, patch = {}) {
+  const proc = await readFile('/proc/self/stat', 'utf8');
+  const start = proc.slice(proc.lastIndexOf(')') + 2).split(' ')[19];
+  const boot = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+  const claim = {
+    taskKey: 'GR-1',
+    runId: 'run-1',
+    phase: 'briefed',
+    pending: 'implementing',
+    prepared: true,
+    startedAt: Date.now() - 90_000,
+    activityAt: Date.parse('2026-01-02T03:04:05.000Z'),
+    pid: process.pid,
+    workerIdentity: `${boot}:${start}`,
+    reviewRound: 0,
+    worktree: join(files.dir, 'worktrees', 'run-1-0'),
+    ...patch,
+  };
+  await writeFile(files.claims, JSON.stringify({ t1: claim }));
+  return claim;
+}
+
+test('status reports idle without a claim and is listed in help', async t => {
+  const files = await fixture(t);
+  assert.match(await status(files), /Status: idle/);
+  assert.match(await status(files, '--help'), /status/);
+});
+
+test('status reports an active attempt, stage, elapsed time, activity and log', processFixture, async t => {
+  const files = await fixture(t);
+  await claimFixture(files);
+  await writeFile(files.log, 'fixture output');
+  const output = await status(files);
+  assert.match(output, /Status: active/);
+  assert.match(output, /Task: GR-1/);
+  assert.match(output, /Run ID: run-1/);
+  assert.match(output, /Stage: implementing/);
+  assert.match(output, /Elapsed: \d+s/);
+  assert.ok(Number(output.match(/Elapsed: (\d+)s/)[1]) >= 90);
+  assert.match(output, /Last activity: 2026-01-02T03:04:05.000Z/);
+  assert.ok(output.includes(`Log: ${files.log}`));
+});
+
+test('status reports a missing worker and a stale identity as interrupted', processFixture, async t => {
+  const files = await fixture(t);
+  for (const patch of [{ pid: 2 ** 31 - 1 }, { workerIdentity: 'stale' }]) {
+    await claimFixture(files, patch);
+    const output = await status(files);
+    assert.match(output, /Status: interrupted/);
+    assert.doesNotMatch(output, /^Log:/m);
+  }
+});
+
+test('status accepts a legacy claim and reports unknown activity', processFixture, async t => {
+  const files = await fixture(t);
+  await claimFixture(files, { activityAt: undefined, taskKey: undefined });
+  const output = await status(files);
+  assert.match(output, /Status: active/);
+  assert.match(output, /Last activity: unknown/);
+});
+
+test('worker output advances persisted activity after the log fills', { timeout: 10_000 }, async t => {
+  const files = await fixture(t);
+  const worktree = join(files.dir, 'worktrees', 'run-1-0');
+  const release = join(files.dir, 'release-worker');
+  const worker = join(files.dir, 'systemd-run');
+  await mkdir(worktree, { recursive: true });
+  // The fixture replaces the launcher. It exercises the real stdout capture without systemd or Bubblewrap.
+  await writeFile(
+    worker,
+    `#!${process.execPath}
+const fs = require('node:fs');
+process.stdin.resume();
+process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
+  const start = Date.now();
+  const timer = setInterval(() => {
+    if (Date.now() - start > 5000) process.exit(2);
+    if (!fs.existsSync(${JSON.stringify(release)})) return;
+    clearInterval(timer);
+    process.stdout.write('after truncation', () => { process.exitCode = 3; });
+  }, 10);
+});
+`,
+    { mode: 0o700 },
+  );
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${files.dir}:${originalPath}`;
+  t.after(() => {
+    process.env.PATH = originalPath;
+  });
+  const task = { id: 't1', key: 'GR-1' };
+  await writeFile(
+    files.claims,
+    JSON.stringify({
+      t1: { runId: 'run-1', phase: 'briefed', pending: null, startedAt: 1, pid: null, prepared: true, worktree: null, reviewRound: 0 },
+    }),
+  );
+  const tick = runClaimTick(files.claims, {
+    tasks: [task],
+    stages: { implementing: { start: (_claim, checkpoint) => runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint }) } },
+  });
+  const outcome = tick.catch(error => error);
+  let firstLog;
+  for (let i = 0; i < 200; i++) {
+    firstLog = await readFile(files.log, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    if (firstLog.endsWith('[Codex output truncated]\n')) break;
+    await delay(10);
+  }
+  assert.match(firstLog, /\[Codex output truncated\]/);
+  const before = (await readClaims(files.claims)).t1.activityAt;
+  const releaseAt = Date.now();
+  await delay(20);
+  await writeFile(release, '');
+  assert.match((await outcome).message, /exited with 3/);
+  const { activityAt } = (await readClaims(files.claims)).t1;
+  assert.ok(activityAt > before && activityAt > releaseAt);
+  assert.equal(await readFile(files.log, 'utf8'), firstLog);
+});
+
+test('status excludes transcript, environment and other claim content', processFixture, async t => {
+  const files = await fixture(t);
+  await claimFixture(files, { transcript: secret, brief: { scope: secret } });
+  await writeFile(files.log, secret);
+  const output = await status(files);
+  assert.match(output, /Status: active/);
+  assert.ok(!output.includes(secret));
+});
+
+test('status leaves final claim and task state bytes and mtimes intact', async t => {
+  const files = await fixture(t);
+  await writeFile(
+    files.claims,
+    JSON.stringify({
+      t1: { runId: 'run-1', phase: 'done', pending: null, startedAt: 1, pid: null, prepared: true, worktree: null, reviewRound: 0 },
+    }),
+  );
+  assert.match(await status(files), /Status: idle/);
+});
