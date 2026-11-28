@@ -210,3 +210,18 @@ test('an image only a moved comment shows is still in use', async () => {
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.files, []);
 });
+
+test('the state carries the counts of the moved tasks, kept right through moves, writes and saves', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const totals = () => stored().state.data.closedTotals;
+  assert.deepEqual(totals(), { p1: { done: 1, cancelled: 0, members: {}, cycles: {} } });
+
+  const save = stored().state;
+  save.data.closedTotals = { p1: { done: 99, cancelled: 0, members: {}, cycles: {} } }; // a tab's stale or edited copy
+  assert.equal((await call('PUT', '/api/state', { baseRev: 2, state: save })).status, 200);
+  assert.equal(totals().p1.done, 1, 'the server sets them, whatever a save sends');
+
+  assert.equal((await call('PATCH', '/api/tasks/GR-1', { status: 'todo' })).status, 200);
+  assert.equal(totals(), undefined, 'brought back: nothing moved is left to count');
+});

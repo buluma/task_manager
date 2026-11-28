@@ -14,6 +14,7 @@ import { addAgent, findAgent, listAgents } from './agents.js';
 import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
 import { pruneHistory } from '../src/core/history.js';
+import { summarizeClosed } from '../src/core/closed-totals.js';
 import { bringBack, checkClosed, dropStored, emptyClosed, findStored, moveClosed, reconcileSave, withStored } from './closed.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
@@ -94,6 +95,11 @@ export function createApp({
       console.error(`unreadable ${closedFile}, moving closed tasks is off until it is fixed: ${e.message}`);
     }
   }
+  // data.closedTotals is there only while something has moved, so a workspace that never moves anything is unchanged.
+  const setTotals = (d, totals) => {
+    if (totals && Object.keys(totals).length) d.closedTotals = totals;
+    else delete d.closedTotals;
+  };
   const saveClosed = next => {
     if (closedBroken) throw new ApiError(503, `${closedFile} is unreadable; fix or restore it first`);
     writeStored(closedFile, next);
@@ -227,6 +233,9 @@ export function createApp({
     } catch (e) {
       throw new ApiError(400, e.message);
     }
+    // The counts of the moved tasks are the server's, whatever the save sends (closed-totals.js).
+    // Unreadable closed.json: the store read as empty, so keep the counts the state already has.
+    setTotals(state.data, closedBroken ? current?.state.data.closedTotals : summarizeClosed(store.tasks.filter(t => !reopened.includes(t.id))));
     // closed.json gains what leaves the save before the state is written, and loses what came back after it, so a
     // crash between the writes leaves a task in both files (which the next save or move settles), never in neither.
     if (store.tasks !== closed.tasks || store.comments !== closed.comments) saveClosed(store);
@@ -300,6 +309,7 @@ export function createApp({
       backfillClosedAt(d);
       const store = { ...closed };
       const keys = moveClosed(d, store, now().getTime(), closedDays);
+      setTotals(d, summarizeClosed(store.tasks));
       if (keys.length) saveClosed(store);
       return keys;
     });
@@ -310,7 +320,10 @@ export function createApp({
     if (!current || current.state.data.tasks.some(t => t.key.toLowerCase() === String(key).toLowerCase())) return;
     const stored = findStored(closed, key);
     if (!stored) return;
-    mutateAs(undefined, d => bringBack(d, closed, stored));
+    mutateAs(undefined, d => {
+      bringBack(d, closed, stored);
+      setTotals(d, summarizeClosed(closed.tasks.filter(t => t.id !== stored.id)));
+    });
     const after = { ...closed };
     dropStored(after, [stored.id]);
     saveClosed(after);

@@ -36,17 +36,19 @@ export function rollCycles(tasks, current) {
 }
 
 const planned = (t, id) => t.cycle === id || (t.past || []).includes(id);
-export function cycleStats(tasks, id) {
+/* `closed` (optional) is addClosed's sum for tasks moved out of the state (closed-totals.js), counted in too. */
+export function cycleStats(tasks, id, closed) {
   const inCycle = tasks.filter(t => planned(t, id) && !t.archived && t.status !== 'cancelled');
+  const extra = closed?.cycles[id] || { total: 0, done: 0, carried: 0 };
   return {
-    total: inCycle.length,
-    done: inCycle.filter(t => t.cycle === id && t.status === 'done').length,
-    carried: inCycle.filter(t => t.cycle !== id).length,
+    total: inCycle.length + extra.total,
+    done: inCycle.filter(t => t.cycle === id && t.status === 'done').length + extra.done,
+    carried: inCycle.filter(t => t.cycle !== id).length + extra.carried,
   };
 }
 
-export function pastCycles(tasks, current) {
-  const ids = new Set(tasks.flatMap(t => [t.cycle, ...(t.past || [])]).filter(Boolean));
+export function pastCycles(tasks, current, closed) {
+  const ids = new Set([...tasks.flatMap(t => [t.cycle, ...(t.past || [])]), ...Object.keys(closed?.cycles || {})].filter(Boolean));
   return [...ids]
     .filter(id => id < current)
     .sort()
