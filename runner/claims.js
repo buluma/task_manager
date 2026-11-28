@@ -71,10 +71,39 @@ export async function withClaimLock(file, tick) {
     if (result.error) throw result.error;
     if (result.status === 75) return;
     if (result.status !== 0) throw new Error(`Could not lock runner claims: ${result.stderr || result.signal}`);
-    return await tick();
+    try {
+      const holder = { pid: process.pid, workerIdentity: await linuxWorkerIdentity(process.pid) };
+      await lock.truncate(0);
+      await lock.writeFile(JSON.stringify(holder));
+      return await tick();
+    } finally {
+      await lock.truncate(0);
+    }
   } finally {
     await lock.close();
   }
+}
+
+export async function hasLiveClaimLock(file) {
+  let lock;
+  try {
+    lock = await open(`${file}.lock`, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  let holder;
+  try {
+    holder = JSON.parse(await lock.readFile('utf8'));
+  } catch (error) {
+    // Older runners leave the file empty. A tick can also be writing or clearing it.
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  } finally {
+    await lock.close();
+  }
+  const { pid, workerIdentity } = holder ?? {};
+  return Number.isSafeInteger(pid) && pid > 0 && typeof workerIdentity === 'string' && (await linuxWorkerIdentity(pid)) === workerIdentity;
 }
 
 export async function linuxWorkerIdentity(pid) {

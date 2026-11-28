@@ -1,14 +1,13 @@
 import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { activeClaim, linuxWorkerIdentity, readClaims } from './claims.js';
-import { runLogPath } from './implementation.js';
+import { activeClaim, hasLiveClaimLock, linuxWorkerIdentity, readClaims } from './claims.js';
+import { implementationAttemptId, runLogPath, worktreePath } from './implementation.js';
 
 export async function runnerStatus(dir, file) {
   const active = activeClaim(await readClaims(file));
   if (!active) return 'Status: idle';
 
   const [, claim] = active;
-  const live = claim.pid && claim.workerIdentity && (await linuxWorkerIdentity(claim.pid)) === claim.workerIdentity;
+  const live = (claim.pid && claim.workerIdentity && (await linuxWorkerIdentity(claim.pid)) === claim.workerIdentity) || (await hasLiveClaimLock(file));
   const stage = claim.pending ?? claim.phase;
   const taskKey = typeof claim.taskKey === 'string' && /^[A-Z][A-Z0-9]{1,5}-\d+$/.test(claim.taskKey) ? claim.taskKey : 'unknown';
   const runId = /^[a-zA-Z0-9-]{1,128}$/.test(claim.runId) ? claim.runId : 'unknown';
@@ -23,7 +22,7 @@ export async function runnerStatus(dir, file) {
     `Last activity: ${Number.isNaN(activity.getTime()) ? 'unknown' : activity.toISOString()}`,
   ];
   if (claim.pending === 'implementing' && runId === claim.runId) {
-    const log = runLogPath(join(dir, 'worktrees', `${runId}-${claim.reviewRound}`));
+    const log = runLogPath(worktreePath(dir, implementationAttemptId(claim)));
     const info = await lstat(log).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     });

@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { readClaims, runClaimTick } from './claims.js';
-import { runCodex } from './implementation.js';
+import { linuxWorkerIdentity, readClaims, runClaimTick, withClaimLock } from './claims.js';
+import { implementationAttemptId, runCodex, runLogPath, worktreePath } from './implementation.js';
 
 const exec = promisify(execFile);
 const cli = new URL('./index.js', import.meta.url);
@@ -20,17 +20,18 @@ async function fixture(t) {
   const dir = join(home, '.gr8r', 'runner');
   const claims = join(dir, 'claims.json');
   const state = join(dir, '..', 'state.json');
-  const log = join(dir, 'runs', 'run-1-0.log');
+  const worktree = worktreePath(dir, implementationAttemptId({ runId: 'run-1', reviewRound: 0 }));
+  const log = runLogPath(worktree);
   await mkdir(join(dir, 'runs'), { recursive: true });
   await writeFile(state, JSON.stringify({ tasks: [{ key: 'GR-1', description: secret }] }));
   await writeFile(join(dir, 'runner.env'), `GR8R_TOKEN=${secret}\n`);
-  return { home, dir, claims, state, log };
+  return { home, dir, claims, state, worktree, log, lock: `${claims}.lock` };
 }
 
-async function snapshot({ claims, state, dir }) {
+async function snapshot({ claims, state, dir, lock }) {
   return Promise.all([
     readdir(dir),
-    ...[claims, state].map(async file => {
+    ...[claims, state, lock].map(async file => {
       try {
         return [await readFile(file), (await stat(file, { bigint: true })).mtimeNs];
       } catch (error) {
@@ -69,7 +70,7 @@ async function claimFixture(files, patch = {}) {
     pid: process.pid,
     workerIdentity: `${boot}:${start}`,
     reviewRound: 0,
-    worktree: join(files.dir, 'worktrees', 'run-1-0'),
+    worktree: files.worktree,
     ...patch,
   };
   await writeFile(files.claims, JSON.stringify({ t1: claim }));
@@ -107,6 +108,34 @@ test('status reports a missing worker and a stale identity as interrupted', proc
   }
 });
 
+test('status reports in-process stages as active while the tick holds the lock', processFixture, async t => {
+  const files = await fixture(t);
+  await withClaimLock(files.claims, async () => {
+    for (const patch of [
+      { phase: 'claimed', pending: 'briefed', pid: null, workerIdentity: null },
+      { phase: 'implementing', pending: 'reviewing', workerIdentity: 'stale' },
+    ]) {
+      await claimFixture(files, patch);
+      const output = await status(files);
+      assert.match(output, /Status: active/);
+      assert.ok(output.includes(`Stage: ${patch.pending}`));
+    }
+  });
+  assert.match(await status(files), /Status: interrupted/);
+});
+
+test('status ignores stale lock holder metadata after PID reuse or exit', processFixture, async t => {
+  const files = await fixture(t);
+  await claimFixture(files, { phase: 'claimed', pending: 'briefed', pid: null, workerIdentity: null });
+  for (const holder of [
+    { pid: process.pid, workerIdentity: 'stale' },
+    { pid: 2 ** 31 - 1, workerIdentity: await linuxWorkerIdentity(process.pid) },
+  ]) {
+    await writeFile(files.lock, JSON.stringify(holder));
+    assert.match(await status(files), /Status: interrupted/);
+  }
+});
+
 test('status accepts a legacy claim and reports unknown activity', processFixture, async t => {
   const files = await fixture(t);
   await claimFixture(files, { activityAt: undefined, taskKey: undefined });
@@ -117,7 +146,7 @@ test('status accepts a legacy claim and reports unknown activity', processFixtur
 
 test('worker output advances persisted activity after the log fills', { timeout: 10_000 }, async t => {
   const files = await fixture(t);
-  const worktree = join(files.dir, 'worktrees', 'run-1-0');
+  const { worktree } = files;
   const release = join(files.dir, 'release-worker');
   const worker = join(files.dir, 'systemd-run');
   await mkdir(worktree, { recursive: true });
@@ -174,6 +203,9 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
   const { activityAt } = (await readClaims(files.claims)).t1;
   assert.ok(activityAt > before && activityAt > releaseAt);
   assert.equal(await readFile(files.log, 'utf8'), firstLog);
+  const output = await status(files);
+  assert.ok(output.includes(`Log: ${files.log}`));
+  assert.doesNotMatch(output, /Codex output truncated/);
 });
 
 test('status excludes transcript, environment and other claim content', processFixture, async t => {

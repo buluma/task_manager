@@ -14,9 +14,11 @@ const MAX_LOG_STREAM = 512 * 1024;
 const TRUNCATED_LOG = Buffer.from('\n[Codex output truncated]\n');
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
 
+export const implementationAttemptId = ({ runId, reviewRound }) => `${runId}-${reviewRound}`;
+
 // The mirror is runner-owned. A standalone Git working tree keeps its writable index, refs and objects
 // inside the run's bind mount. A linked checkout would need write access to the shared mirror to commit.
-function worktreePath(dir, runId) {
+export function worktreePath(dir, runId) {
   if (typeof runId !== 'string' || !/^[a-zA-Z0-9-]+$/.test(runId)) throw new Error('Invalid implementation run ID');
   return resolve(dir, 'worktrees', runId);
 }
