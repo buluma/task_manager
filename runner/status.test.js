@@ -208,6 +208,45 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
   assert.doesNotMatch(output, /Codex output truncated/);
 });
 
+test('steady worker output saves activity at most once per interval and saves the last activity on exit', { timeout: 10_000 }, async t => {
+  const files = await fixture(t);
+  const { worktree } = files;
+  const worker = join(files.dir, 'systemd-run');
+  await mkdir(worktree, { recursive: true });
+  // Output every 10 ms for about 600 ms, then exit shortly after the last chunk.
+  await writeFile(
+    worker,
+    `#!${process.execPath}
+process.stdin.resume();
+let n = 0;
+const timer = setInterval(() => {
+  process.stdout.write('chunk\\n');
+  if (++n < 60) return;
+  clearInterval(timer);
+  setTimeout(() => process.exit(3), 50);
+}, 10);
+`,
+    { mode: 0o700 },
+  );
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${files.dir}:${originalPath}`;
+  t.after(() => {
+    process.env.PATH = originalPath;
+  });
+  const saves = [];
+  const checkpoint = async ({ activityAt }) => {
+    if (activityAt === undefined) return;
+    saves.push(activityAt);
+    await delay(5);
+  };
+  const error = await runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint, activityIntervalMs: 200 }).catch(error => error);
+  const exitedAt = Date.now();
+  assert.match(error.message, /exited with 3/);
+  // About 600 ms of output at a 200 ms interval: the first save, a few interval saves and the final one.
+  assert.ok(saves.length >= 2 && saves.length <= 6, `expected 2 to 6 activity saves, got ${saves.length}`);
+  assert.ok(saves.at(-1) >= exitedAt - 150, 'the last output before exit is saved');
+});
+
 test('status excludes transcript, environment and other claim content', processFixture, async t => {
   const files = await fixture(t);
   await claimFixture(files, { transcript: secret, brief: { scope: secret } });

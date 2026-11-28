@@ -12,6 +12,7 @@ const exec = promisify(execFile);
 const MAX_REPORT = 64 * 1024;
 const MAX_LOG_STREAM = 512 * 1024;
 const TRUNCATED_LOG = Buffer.from('\n[Codex output truncated]\n');
+const ACTIVITY_INTERVAL_MS = 5_000;
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
 
 export const implementationAttemptId = ({ runId, reviewRound }) => `${runId}-${reviewRound}`;
@@ -277,7 +278,17 @@ async function verifyCommit(worktree, baseCommit) {
   return commit;
 }
 
-export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, toolchain, nodeModules, checkpoint = async () => {} }) {
+export async function runCodex({
+  worktree,
+  baseCommit,
+  brief,
+  codexBin,
+  relay,
+  toolchain,
+  nodeModules,
+  checkpoint = async () => {},
+  activityIntervalMs = ACTIVITY_INTERVAL_MS,
+}) {
   if (typeof brief !== 'string' || !brief.trim()) throw new Error('Implementation brief is required');
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) throw new Error('An absolute path to the native Codex binary is required');
   if (typeof worktree !== 'string' || !isAbsolute(worktree)) throw new Error('An absolute path to the implementation worktree is required');
@@ -311,23 +322,45 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
   let activityError;
   let pendingActivity;
   let activityWrite;
+  let activityTimer;
+  let activitySettled = false;
+  let lastActivityWrite = -Infinity;
   let workerCheckpoint;
   async function flushActivity() {
     try {
       await workerCheckpoint;
       // Keep one write in flight and retain the latest timestamp from any output
       // that arrives during it, without queuing or retaining the output itself.
-      while (pendingActivity !== undefined) {
-        const activityAt = pendingActivity;
-        pendingActivity = undefined;
-        await checkpoint({ activityAt });
-      }
+      const activityAt = pendingActivity;
+      pendingActivity = undefined;
+      if (activityAt !== undefined) await checkpoint({ activityAt });
+      lastActivityWrite = Date.now();
     } catch (error) {
       activityError = error;
       child.kill();
     } finally {
       activityWrite = undefined;
     }
+    if (pendingActivity !== undefined) scheduleActivity();
+  }
+  function scheduleActivity() {
+    if (activitySettled || activityError || activityWrite || activityTimer) return;
+    // Each checkpoint rewrites and fsyncs claims.json, so steady output saves at most once per interval.
+    const wait = lastActivityWrite + activityIntervalMs - Date.now();
+    if (wait > 0) {
+      activityTimer = setTimeout(() => {
+        activityTimer = undefined;
+        activityWrite = flushActivity();
+      }, wait);
+    } else activityWrite = Promise.resolve().then(flushActivity);
+  }
+  // After the worker exits, save its last activity at once instead of waiting out the interval.
+  async function settleActivity() {
+    activitySettled = true;
+    clearTimeout(activityTimer);
+    activityTimer = undefined;
+    await activityWrite;
+    if (pendingActivity !== undefined && !activityError) await (activityWrite = flushActivity());
   }
   const capture = () => {
     // Each stream has its own budget so flooding stdout cannot crowd out stderr.
@@ -335,7 +368,7 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
     return chunk => {
       if (chunk.length && !activityError) {
         pendingActivity = Date.now();
-        activityWrite ??= Promise.resolve().then(flushActivity);
+        scheduleActivity();
       }
       if (remaining < 0 || logError) return;
       try {
@@ -366,7 +399,7 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
       ].join('\n'),
     );
     const { code, signal } = await completion;
-    await activityWrite;
+    await settleActivity();
     if (activityError) throw activityError;
     if (logError) throw logError;
     if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
@@ -375,7 +408,7 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
     child.stdout.resume();
     child.stderr.resume();
     await completion.catch(() => {});
-    await activityWrite;
+    await settleActivity();
     throw error;
   } finally {
     await log.close();
