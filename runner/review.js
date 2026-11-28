@@ -1,4 +1,4 @@
-import { DependencyInstallFailed, runImplementation, validateImplementation } from './implementation.js';
+import { DependencyInstallFailed, implementationAttemptId, runImplementation, validateImplementation } from './implementation.js';
 import { collectReviewEvidence, ReviewDiffTooLarge } from './review-evidence.js';
 
 const CLAUDE_ENDPOINT = 'http://127.0.0.1:8317/v1/messages';
@@ -101,7 +101,7 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
       async start(claim, checkpoint, task) {
         const config = scope(claim, task);
         if (!config) return routingChanged();
-        const attemptId = `${claim.runId}-${claim.reviewRound}`;
+        const attemptId = implementationAttemptId(claim);
         const implementation = await implement({
           dir,
           config,

@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 const PHASES = ['claimed', 'briefed', 'implementing', 'reviewing', 'approved', 'published', 'done'];
 const nextPhase = phase => PHASES[PHASES.indexOf(phase) + 1];
 const final = claim => claim.phase === 'done' || claim.phase === 'failed';
+export const activeClaim = claims => Object.entries(claims).find(([, claim]) => !final(claim));
 
 function validClaim(claim) {
   return (
@@ -70,13 +71,42 @@ export async function withClaimLock(file, tick) {
     if (result.error) throw result.error;
     if (result.status === 75) return;
     if (result.status !== 0) throw new Error(`Could not lock runner claims: ${result.stderr || result.signal}`);
-    return await tick();
+    try {
+      const holder = { pid: process.pid, workerIdentity: await linuxWorkerIdentity(process.pid) };
+      await lock.truncate(0);
+      await lock.writeFile(JSON.stringify(holder));
+      return await tick();
+    } finally {
+      await lock.truncate(0);
+    }
   } finally {
     await lock.close();
   }
 }
 
-async function linuxWorkerIdentity(pid) {
+export async function hasLiveClaimLock(file) {
+  let lock;
+  try {
+    lock = await open(`${file}.lock`, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  let holder;
+  try {
+    holder = JSON.parse(await lock.readFile('utf8'));
+  } catch (error) {
+    // Older runners leave the file empty. A tick can also be writing or clearing it.
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  } finally {
+    await lock.close();
+  }
+  const { pid, workerIdentity } = holder ?? {};
+  return Number.isSafeInteger(pid) && pid > 0 && typeof workerIdentity === 'string' && (await linuxWorkerIdentity(pid)) === workerIdentity;
+}
+
+export async function linuxWorkerIdentity(pid) {
   let stat;
   try {
     stat = await readFile(`/proc/${pid}/stat`, 'utf8');
@@ -96,16 +126,19 @@ async function linuxWorkerIdentity(pid) {
 // PID is missing, so only its recovery handler may advance it. An absent result means evidence is missing.
 export async function runClaimTick(file, { tasks = [], queue, prepare, stages = {}, notify, notifyReview = notify, identifyWorker = linuxWorkerIdentity }) {
   const claims = await readClaims(file);
-  let active = Object.entries(claims).find(([, claim]) => !final(claim));
+  let active = activeClaim(claims);
   if (!active) {
     const [candidate] = await queue();
     if (!candidate) return null;
+    const startedAt = Date.now();
     const claim = {
       runId: randomUUID(),
+      taskKey: candidate.key,
       pid: null,
       workerIdentity: null,
       worktree: null,
-      startedAt: Date.now(),
+      startedAt,
+      activityAt: startedAt,
       reviewRound: 0,
       phase: 'claimed',
       pending: null,
@@ -120,7 +153,9 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
   let claim = initial;
   const task = tasks.find(task => task.id === id);
   async function save(patch) {
-    claim = { ...claim, ...patch };
+    const previousActivity = Number.isSafeInteger(claim.activityAt) ? claim.activityAt : 0;
+    const activityAt = Math.max(previousActivity, patch.activityAt ?? Date.now());
+    claim = { ...claim, ...patch, activityAt, taskKey: task?.key ?? claim.taskKey };
     if (!validClaim(claim)) throw new Error('Invalid runner claim checkpoint');
     claims[id] = claim;
     await writeClaims(file, claims);
@@ -186,12 +221,13 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
   await save({ pending: phase });
   const result = await stage.start(
     claim,
-    async ({ pid, worktree, baseCommit, reviewRound }) =>
+    async ({ pid, worktree, baseCommit, reviewRound, activityAt }) =>
       save({
         ...(pid !== undefined && { pid, workerIdentity: pid === null ? null : await identifyWorker(pid) }),
         ...(worktree !== undefined && { worktree }),
         ...(baseCommit !== undefined && { attemptBase: baseCommit }),
         ...(reviewRound !== undefined && { reviewRound }),
+        ...(activityAt !== undefined && { activityAt }),
       }),
     task,
   );

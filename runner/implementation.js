@@ -12,16 +12,19 @@ const exec = promisify(execFile);
 const MAX_REPORT = 64 * 1024;
 const MAX_LOG_STREAM = 512 * 1024;
 const TRUNCATED_LOG = Buffer.from('\n[Codex output truncated]\n');
+const ACTIVITY_INTERVAL_MS = 5_000;
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
+
+export const implementationAttemptId = ({ runId, reviewRound }) => `${runId}-${reviewRound}`;
 
 // The mirror is runner-owned. A standalone Git working tree keeps its writable index, refs and objects
 // inside the run's bind mount. A linked checkout would need write access to the shared mirror to commit.
-function worktreePath(dir, runId) {
+export function worktreePath(dir, runId) {
   if (typeof runId !== 'string' || !/^[a-zA-Z0-9-]+$/.test(runId)) throw new Error('Invalid implementation run ID');
   return resolve(dir, 'worktrees', runId);
 }
 
-function runLogPath(worktree) {
+export function runLogPath(worktree) {
   return resolve(worktree, '../../runs', `${basename(worktree)}.log`);
 }
 
@@ -275,7 +278,17 @@ async function verifyCommit(worktree, baseCommit) {
   return commit;
 }
 
-export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, toolchain, nodeModules, checkpoint = async () => {} }) {
+export async function runCodex({
+  worktree,
+  baseCommit,
+  brief,
+  codexBin,
+  relay,
+  toolchain,
+  nodeModules,
+  checkpoint = async () => {},
+  activityIntervalMs = ACTIVITY_INTERVAL_MS,
+}) {
   if (typeof brief !== 'string' || !brief.trim()) throw new Error('Implementation brief is required');
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) throw new Error('An absolute path to the native Codex binary is required');
   if (typeof worktree !== 'string' || !isAbsolute(worktree)) throw new Error('An absolute path to the implementation worktree is required');
@@ -306,10 +319,57 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
     child.once('close', (code, signal) => resolve({ code, signal }));
   });
   let logError;
+  let activityError;
+  let pendingActivity;
+  let activityWrite;
+  let activityTimer;
+  let activitySettled = false;
+  let lastActivityWrite = -Infinity;
+  let workerCheckpoint;
+  async function flushActivity() {
+    try {
+      await workerCheckpoint;
+      // Keep one write in flight and retain the latest timestamp from any output
+      // that arrives during it, without queuing or retaining the output itself.
+      const activityAt = pendingActivity;
+      pendingActivity = undefined;
+      if (activityAt !== undefined) await checkpoint({ activityAt });
+      lastActivityWrite = Date.now();
+    } catch (error) {
+      activityError = error;
+      child.kill();
+    } finally {
+      activityWrite = undefined;
+    }
+    if (pendingActivity !== undefined) scheduleActivity();
+  }
+  function scheduleActivity() {
+    if (activitySettled || activityError || activityWrite || activityTimer) return;
+    // Each checkpoint rewrites and fsyncs claims.json, so steady output saves at most once per interval.
+    const wait = lastActivityWrite + activityIntervalMs - Date.now();
+    if (wait > 0) {
+      activityTimer = setTimeout(() => {
+        activityTimer = undefined;
+        activityWrite = flushActivity();
+      }, wait);
+    } else activityWrite = Promise.resolve().then(flushActivity);
+  }
+  // After the worker exits, save its last activity at once instead of waiting out the interval.
+  async function settleActivity() {
+    activitySettled = true;
+    clearTimeout(activityTimer);
+    activityTimer = undefined;
+    await activityWrite;
+    if (pendingActivity !== undefined && !activityError) await (activityWrite = flushActivity());
+  }
   const capture = () => {
     // Each stream has its own budget so flooding stdout cannot crowd out stderr.
     let remaining = MAX_LOG_STREAM - TRUNCATED_LOG.length;
     return chunk => {
+      if (chunk.length && !activityError) {
+        pendingActivity = Date.now();
+        scheduleActivity();
+      }
       if (remaining < 0 || logError) return;
       try {
         if (chunk.length) writeFileSync(log.fd, chunk.subarray(0, remaining));
@@ -321,13 +381,14 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
       }
     };
   };
-  child.stdout.on('data', capture());
-  child.stderr.on('data', capture());
   // Observe spawn errors while waiting for the durable checkpoint.
   completion.catch(() => {});
   child.stdin.on('error', () => {}); // An early worker exit is reported through its exit status.
   try {
-    if (child.pid) await checkpoint({ pid: child.pid, worktree, baseCommit });
+    if (child.pid) workerCheckpoint = checkpoint({ pid: child.pid, worktree, baseCommit });
+    child.stdout.on('data', capture());
+    child.stderr.on('data', capture());
+    await workerCheckpoint;
     child.stdin.end(
       [
         'Implement the reviewed brief below in the current checkout.',
@@ -338,11 +399,16 @@ export async function runCodex({ worktree, baseCommit, brief, codexBin, relay, t
       ].join('\n'),
     );
     const { code, signal } = await completion;
+    await settleActivity();
+    if (activityError) throw activityError;
     if (logError) throw logError;
     if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
   } catch (error) {
     child.kill();
+    child.stdout.resume();
+    child.stderr.resume();
     await completion.catch(() => {});
+    await settleActivity();
     throw error;
   } finally {
     await log.close();
