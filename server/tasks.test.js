@@ -325,6 +325,18 @@ test('DELETE ?purge=1 permanently removes an archived task, its comments and dep
   assert.equal((await call('DELETE', '/api/tasks/GR-2?purge=1')).status, 404);
 });
 
+test('a backdated completion also dates when the task closed', async () => {
+  const t = (await post({ title: 'old news', status: 'done', completed: '2026-07-12' })).body.task;
+  assert.equal(t.closedAt, new Date(2026, 6, 12, 12, 0, 0).getTime());
+  const moved = await call('PATCH', '/api/tasks/GR-1', { completed: '2026-07-13' });
+  assert.equal(moved.body.task.closedAt, new Date(2026, 6, 13, 12, 0, 0).getTime());
+  const cleared = await call('PATCH', '/api/tasks/GR-1', { completed: null });
+  assert.equal(cleared.body.task.closedAt, new Date(2026, 6, 13, 12, 0, 0).getTime(), 'still closed, so it keeps its date');
+  await post({ title: 'open' });
+  const both = await call('PATCH', '/api/tasks/GR-2', { status: 'done', completed: '2026-06-01' });
+  assert.equal(both.body.task.closedAt, new Date(2026, 5, 1, 12, 0, 0).getTime(), 'the given date wins over now');
+});
+
 test('completed sets or clears the completion date of a done task, and only of a done task', async () => {
   const t = (await post({ title: 'old news', status: 'done', completed: '2026-07-12' })).body.task;
   assert.equal(t.completedAt, new Date(2026, 6, 12, 12, 0, 0).getTime());

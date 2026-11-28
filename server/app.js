@@ -11,7 +11,7 @@ import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } 
 import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
 import { createNotification, listNotifications, setRead } from './notifications.js';
 import { addAgent, findAgent, listAgents } from './agents.js';
-import { changeTask } from '../src/core/tasks.js';
+import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
 import { pruneHistory } from '../src/core/history.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
@@ -194,6 +194,8 @@ export function createApp({
     } catch (e) {
       throw new ApiError(400, e.message);
     }
+    // Date closed tasks from their activity before old activity is pruned.
+    backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: rev + 1, state };
     writeStored(dataFile, next);
@@ -210,6 +212,7 @@ export function createApp({
     if (actor) state.data.actor = actor;
     const result = change(state.data, state.prefs, localIso(now()), now().getTime());
     delete state.data.actor;
+    backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: current.rev + 1, state };
     writeStored(dataFile, next);

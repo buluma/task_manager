@@ -9,6 +9,7 @@ import { hasPending, initialize, needsSeed, push, stage } from './sync.js';
 import { cycleStart } from './cycles.js';
 import { inWorkspace, isWorkspace } from './workspaces.js';
 import { pruneHistory } from './history.js';
+import { backfillClosedAt } from './tasks.js';
 
 export const STORE_KEY = 'gr8r.v2';
 /* The workspace this device shows (personal, work or all), kept apart from the synced state so each device has its own. */
@@ -120,6 +121,7 @@ export function cache() {
 }
 export let _saveT;
 export function save() {
+  backfillClosedAt(S.data); // before pruning, which drops the activity it dates from
   pruneHistory(S.data, Date.now());
   cache();
   const state = structuredClone(snapshot());
