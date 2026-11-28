@@ -163,7 +163,9 @@ export const projectHere = p => canSee(p) && inView(p);
 export const eventsHere = () => D().events.filter(e => !e.project || projectHere(proj(e.project)));
 export const activityHere = () =>
   D().activity.filter(a => (a.project ? projectHere(proj(a.project)) : a.task ? projectHere(proj(task(a.task)?.project)) : true));
-export const notifsHere = () => D().notifs.filter(n => !n.task || projectHere(proj(task(n.task)?.project)));
+// An item whose task moved to closed.json is placed by the project the move recorded on it; one whose task is gone
+// with no project recorded (deleted) can't be placed in a workspace, so it stays hidden.
+export const notifsHere = () => D().notifs.filter(n => !n.task || projectHere(proj(task(n.task)?.project ?? n.project)));
 export const archivedTasksHere = () => D().tasks.filter(t => t.archived && projectHere(proj(t.project)) && !proj(t.project).archived);
 export const archivedProjectsHere = () => D().projects.filter(p => p.archived && projectHere(p));
 /* Done and cancelled are the two finished states; everything else is still open. */

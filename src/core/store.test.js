@@ -126,6 +126,40 @@ test('remote adoption updates all shared settings and views while keeping device
   }
 });
 
+test('an Inbox item whose task moved to closed.json is placed by the project the move recorded on it', async () => {
+  const { notifsHere } = await import('./store.js');
+  const original = S.data;
+  const workspace = S.ui.workspace;
+  try {
+    S.data = {
+      ...original,
+      projects: [
+        { id: 'personal', members: [] },
+        { id: 'work', workspace: 'work', members: [] },
+      ],
+      tasks: [],
+      notifs: [
+        { id: 'moved-personal', task: 't-moved', project: 'personal' },
+        { id: 'moved-work', task: 't-moved2', project: 'work' },
+        { id: 'deleted', task: 't-deleted' },
+      ],
+    };
+    S.ui.workspace = 'personal';
+    assert.deepEqual(
+      notifsHere().map(n => n.id),
+      ['moved-personal'],
+    );
+    S.ui.workspace = 'all';
+    assert.deepEqual(
+      notifsHere().map(n => n.id),
+      ['moved-personal', 'moved-work'],
+    );
+  } finally {
+    S.data = original;
+    S.ui.workspace = workspace;
+  }
+});
+
 test('workspace feeds and archives isolate Personal, Work, private and orphan records', async () => {
   const { activityHere, notifsHere, archivedTasksHere, archivedProjectsHere, eventsHere } = await import('./store.js');
   const original = S.data;
