@@ -67,3 +67,14 @@ test('a save from the app is pruned the same way', async () => {
   assert.deepEqual(ids(d.notifs), ['n-unread-old']);
   assert.deepEqual(ids(d.comments), ['c-old']);
 });
+
+test('a write dates closed tasks from their activity before that activity is pruned', async () => {
+  const state = fixture();
+  state.data.tasks[0].completedAt = ago(150);
+  state.data.activity.push({ id: 'a-closed', by: 'm1', verb: 'completed', task: 't-old', project: 'p1', at: ago(200), extra: '' });
+  const r = await fetch(`${base}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRev: 1, state }) });
+  assert.equal(r.status, 200);
+  const d = stored();
+  assert.equal(d.tasks[0].closedAt, ago(200));
+  assert.ok(!d.activity.some(a => a.id === 'a-closed'), 'the activity it came from is then pruned');
+});

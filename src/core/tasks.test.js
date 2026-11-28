@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addTask, changeTask, nextKey } from './tasks.js';
+import { addTask, backfillClosedAt, changeTask, nextKey } from './tasks.js';
 
 const NOW = new Date(2026, 9, 22, 12).getTime();
 let n = 0;
@@ -178,4 +178,57 @@ test('new tasks use their estimate or a two-day deadline, including backlog task
   assert.equal(make({ estimate: '3d' }).due, '2026-10-25');
   assert.equal(make({ estimate: 'unknown' }).due, '2026-10-24');
   assert.equal(make({ estimate: '2h', due: null }).due, null);
+});
+
+test('closing a task stamps closedAt, moving between done and cancelled keeps it, reopening clears it', () => {
+  const data = state();
+  const t = data.tasks[0];
+  changeTask(data, t, { status: 'done' }, ctx);
+  assert.equal(t.closedAt, NOW);
+  changeTask(data, t, { status: 'cancelled' }, { ...ctx, now: NOW + 1000 });
+  assert.equal(t.closedAt, NOW, 'still closed since the first close');
+  changeTask(data, t, { status: 'todo' }, { ...ctx, now: NOW + 2000 });
+  assert.equal(t.closedAt, null);
+  changeTask(data, t, { status: 'cancelled' }, { ...ctx, now: NOW + 3000 });
+  assert.equal(t.closedAt, NOW + 3000, 'cancelling stamps it too');
+});
+
+test('a task created closed is stamped; one created open is not', () => {
+  const data = state();
+  assert.equal(addTask(data, data.projects[0], { title: 'logged after the fact', status: 'done' }, ctx).closedAt, NOW);
+  assert.equal(addTask(data, data.projects[0], { title: 'open' }, ctx).closedAt, undefined);
+});
+
+test('backfillClosedAt dates closed tasks from their activity, then completedAt, then updated', () => {
+  const DAY = 864e5;
+  const data = state();
+  const base = data.tasks[0];
+  data.tasks = [
+    { ...base, id: 'done-logged', status: 'done', completedAt: NOW - 5 * DAY, updated: NOW },
+    { ...base, id: 'cancel-logged', status: 'cancelled', updated: NOW },
+    { ...base, id: 'done-no-log', status: 'done', completedAt: NOW - 7 * DAY, updated: NOW },
+    { ...base, id: 'cancel-no-log', status: 'cancelled', updated: NOW - 9 * DAY },
+    { ...base, id: 'already', status: 'done', closedAt: NOW - DAY, updated: NOW },
+    { ...base, id: 'open-stale', status: 'todo', closedAt: NOW - DAY },
+    { ...base, id: 'open', status: 'todo' },
+  ];
+  data.activity = [
+    // newest first, as logActivity keeps it
+    { id: 'a1', verb: 'completed', task: 'done-logged', at: NOW - 2 * DAY, extra: '' },
+    { id: 'a2', verb: 'moved', task: 'cancel-logged', at: NOW - 3 * DAY, extra: 'from To Do to Cancelled' },
+    { id: 'a3', verb: 'moved', task: 'cancel-logged', at: NOW - 4 * DAY, extra: 'from Backlog to To Do' },
+    { id: 'a4', verb: 'completed', task: 'done-logged', at: NOW - 6 * DAY, extra: '' },
+  ];
+  assert.equal(backfillClosedAt(data), 5);
+  const at = Object.fromEntries(data.tasks.map(t => [t.id, t.closedAt]));
+  assert.deepEqual(at, {
+    'done-logged': NOW - 2 * DAY,
+    'cancel-logged': NOW - 3 * DAY,
+    'done-no-log': NOW - 7 * DAY,
+    'cancel-no-log': NOW - 9 * DAY,
+    already: NOW - DAY,
+    'open-stale': null,
+    open: undefined,
+  });
+  assert.equal(backfillClosedAt(data), 0, 'a second run changes nothing');
 });

@@ -73,6 +73,21 @@ test('save drops history past its retention window before caching and staging', 
   }
 });
 
+test('save dates closed tasks that have no closedAt', async () => {
+  const writes = new Map();
+  localStorage.setItem = (key, value) => writes.set(key, JSON.parse(value));
+  const tasks = S.data.tasks;
+  try {
+    S.data.tasks = [{ id: 't-closed', project: 'p1', status: 'cancelled', updated: 1234 }];
+    save();
+    clearTimeout((await import('./store.js'))._saveT);
+    assert.equal(writes.get('gr8r.v2').data.tasks[0].closedAt, 1234);
+  } finally {
+    S.data.tasks = tasks;
+    localStorage.setItem = () => {};
+  }
+});
+
 test('remote adoption updates all shared settings and views while keeping device UI state', async () => {
   const original = { data: S.data, prefs: S.prefs, views: S.views };
   const collapsed = S.ui.collapsed;
