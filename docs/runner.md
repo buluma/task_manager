@@ -26,7 +26,7 @@ The runner saves the claim in `~/.gr8r/runner/claims.json` using the task's stab
 
 To retry a failed task or reopen a finished task for pickup, move it to Todo and ensure it has the `agent-ready` label. The next eligible tick creates a fresh run ID.
 
-The optional `toolchain` supplies absolute paths to the Node and Bun executables and a dedicated Bun package cache. Preseed the cache with the project's locked dependencies from a trusted revision: in a clean checkout of that revision on the host, run `bun install --frozen-lockfile --ignore-scripts --cache-dir=<cache>`. Repeat it when a reviewed change adds or updates a dependency. For both implementation and review, the runner installs in an offline sandbox with `--frozen-lockfile --ignore-scripts` and mounts the resulting dependencies read-only. A configured project needs its cache populated before it can run. Projects that use only system tools can omit `toolchain`.
+The optional `toolchain` supplies absolute paths to the Node and Bun executables and a dedicated Bun package cache. Preseed the cache with the project's locked dependencies from a trusted revision: in a clean checkout of that revision on the host, run `bun install --frozen-lockfile --ignore-scripts --cache-dir=<cache>`. Repeat it when a reviewed change adds or updates a dependency. For both implementation and review, the runner installs in an offline sandbox with `--frozen-lockfile --ignore-scripts` and mounts the resulting dependencies read-only, except for an empty, disposable `node_modules/.vite-temp` where Vite writes its bundled config during a build. A configured project needs its cache populated before it can run. Projects that use only system tools can omit `toolchain`.
 
 ## Briefing and review
 

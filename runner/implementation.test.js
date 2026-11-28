@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
-import { cleanupWorktree, createWorktree, DependencyInstallFailed, readReport, runCodex, withToolchain } from './implementation.js';
+import { cleanupWorktree, createWorktree, DependencyInstallFailed, readReport, runCodex, sandbox, scopedSandbox, withToolchain } from './implementation.js';
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
@@ -246,5 +246,34 @@ test(
       withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed')),
       error => error instanceof DependencyInstallFailed && error.message.includes(`--cache-dir=${cache}`),
     );
+  },
+);
+
+test(
+  'installed dependencies stay read-only but Vite can write its config bundle under node_modules/.vite-temp',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    await mkdir(project);
+    await mkdir(cache);
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture' }));
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun'), cache };
+    // Vite bundles vite.config.js into node_modules/.vite-temp and only falls back elsewhere on EACCES.
+    const script = [
+      'set -eu',
+      'mkdir -p /workspace/node_modules/.vite-temp',
+      'echo bundled > /workspace/node_modules/.vite-temp/vite.config.js.mjs',
+      'cat /workspace/node_modules/.vite-temp/vite.config.js.mjs',
+      'if touch /workspace/node_modules/tampered 2>/dev/null; then echo writable; fi',
+    ].join('\n');
+    const output = await withToolchain(project, toolchain, async mounts => {
+      const { stdout } = await exec('systemd-run', scopedSandbox([...sandbox(project, mounts), '/usr/bin/sh', '-c', script]));
+      return stdout;
+    });
+    assert.equal(output, 'bundled\n');
   },
 );
