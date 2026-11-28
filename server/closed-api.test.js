@@ -225,3 +225,37 @@ test('the state carries the counts of the moved tasks, kept right through moves,
   assert.equal((await call('PATCH', '/api/tasks/GR-1', { status: 'todo' })).status, 200);
   assert.equal(totals(), undefined, 'brought back: nothing moved is left to count');
 });
+
+test('the app reads moved tasks through the open /api/closed; the CLI lists them with the token', async () => {
+  await start({ closedDays: 30, token: 'secret' });
+  app.moveClosedWork();
+  const get = async (url, auth) => {
+    const r = await fetch(base + url, { headers: auth ? { authorization: 'Bearer secret' } : {} });
+    return { status: r.status, body: await r.json() };
+  };
+  const list = await get('/api/closed?project=GR&q=old');
+  assert.equal(list.status, 200, 'open, like /api/state');
+  assert.deepEqual(
+    list.body.tasks.map(t => t.key),
+    ['GR-1'],
+  );
+  assert.equal(list.body.total, 1);
+  assert.deepEqual((await get('/api/closed?q=nothing-matches')).body, { total: 0, tasks: [] });
+  const one = await get('/api/closed/gr-1');
+  assert.equal(one.status, 200);
+  assert.equal(one.body.task.key, 'GR-1');
+  assert.deepEqual(
+    one.body.comments.map(c => c.id),
+    ['c1'],
+  );
+  assert.equal((await get('/api/closed/GR-2')).status, 404, 'a task still in the state is not a moved one');
+  assert.equal((await get('/api/tasks?moved=1')).status, 401);
+  const cli = await get('/api/tasks?moved=1&status=done', true);
+  assert.equal(cli.status, 200);
+  assert.deepEqual(
+    cli.body.tasks.map(t => t.key),
+    ['GR-1'],
+  );
+  assert.deepEqual((await get('/api/tasks?moved=1&status=cancelled', true)).body.tasks, []);
+  assert.equal(stored().rev, 2, 'reads change nothing');
+});

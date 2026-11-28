@@ -8,6 +8,7 @@ import { av, lbl, prPill, stPill } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { projectNoteModal } from '../views/project-notes.js';
 import { teamModal } from '../features/teams.js';
+import { movedModal } from '../ui/moved.js';
 
 export function openModal(m) {
   S.ui.modalOpeners = S.ui.modalOpeners || [];
@@ -41,6 +42,8 @@ export function modalHtml(m) {
       );
     case 'project':
       return wrap('', projectModal(m, H));
+    case 'moved':
+      return wrap('', movedModal(m, H));
     case 'share':
       return wrap('', shareModal(m, H));
     case 'invite':

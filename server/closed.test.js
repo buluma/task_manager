@@ -146,3 +146,37 @@ test('a save that holds no moved tasks still drops dependencies on stored ones',
   assert.deepEqual(reconcileSave(tab, store), []);
   assert.deepEqual(tab.tasks.find(t => t.id === 't5').deps, ['t3']);
 });
+
+test('searchStored finds moved tasks by project and text, newest closed first, with a total', async () => {
+  const { searchStored } = await import('./closed.js');
+  const data = workspace();
+  data.projects.push({ id: 'p2', key: 'OPS', name: 'Ops' });
+  const store = {
+    tasks: [
+      task('t1', { title: 'Write report', closedAt: ago(40) }),
+      task('t2', { title: 'Fix login', desc: '<p>the <b>report</b> page</p>', closedAt: ago(35) }),
+      task('t3', { project: 'p2', key: 'OPS-1', title: 'Rotate keys', closedAt: ago(50) }),
+    ],
+    comments: [],
+  };
+  assert.deepEqual(
+    searchStored(store, data, {}).tasks.map(t => t.key),
+    ['GR-2', 'GR-1', 'OPS-1'],
+  );
+  assert.deepEqual(
+    searchStored(store, data, { q: 'report' }).tasks.map(t => t.key),
+    ['GR-2', 'GR-1'],
+  );
+  assert.deepEqual(
+    searchStored(store, data, { q: 'ops-1' }).tasks.map(t => t.key),
+    ['OPS-1'],
+  );
+  assert.deepEqual(
+    searchStored(store, data, { project: 'OPS' }).tasks.map(t => t.key),
+    ['OPS-1'],
+  );
+  const page = searchStored(store, data, { limit: 1 });
+  assert.equal(page.total, 3);
+  assert.equal(page.tasks.length, 1);
+  assert.equal(page.tasks[0].desc, undefined, 'a list sends no descriptions');
+});

@@ -48,6 +48,7 @@ import './features/archive.js';
 import './actions/teams.js';
 import './actions/subtasks.js';
 import './actions/archive.js';
+import './actions/moved.js';
 import './actions/priorities.js';
 import './actions/labels.js';
 import './actions/milestones.js';

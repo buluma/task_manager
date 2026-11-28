@@ -43,6 +43,8 @@ Tasks are addressed by key, `PROJECT-N` (`GR-12`), and keys are case-insensitive
 | `file prune [--apply]`            | list uploaded images nothing points to (in no comment, description, Inbox item or backup snapshot) that are more than 7 days old; `--apply` deletes them                                                                 |
 | `file get URL [-o PATH]`          | download an attached image, given its `/files/...` path or full URL from a comment, to `PATH` (default: its name, in the current directory); an existing file is never overwritten                                       |
 
+`list --moved` lists the tasks the server moved to `closed.json` instead (see [server.md](server.md)), with the same filters.
+
 Accepted values:
 
 - **Status:** `backlog`, `todo`, `progress`, `review`, `done`, `cancelled`. Done and cancelled are the two closed states: neither counts as open or overdue, and cancelled tasks are left out of project progress.

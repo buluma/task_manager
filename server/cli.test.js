@@ -492,3 +492,27 @@ test('file prune lists unreferenced images and only deletes them with --apply', 
   assert.match((await run(['file', 'prune'])).stdout, /no unreferenced images/);
   assert.notEqual((await run(['file', 'prune', 'x'])).code, 0);
 });
+
+test('list --moved lists the tasks moved to closed.json, with the usual filters', async () => {
+  await new Promise(r => server.close(r));
+  const moved = {
+    id: 't9',
+    key: 'GR-9',
+    project: 'p1',
+    title: 'shipped long ago',
+    status: 'done',
+    priority: 'none',
+    labels: [],
+    subtasks: [],
+    deps: [],
+    closedAt: 1,
+  };
+  fs.writeFileSync(path.join(dir, 'closed.json'), JSON.stringify({ tasks: [moved], comments: [] }));
+  server = createApp({ dataFile: path.join(dir, 'state.json'), distDir: dir, now: () => NOW });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  url = `http://127.0.0.1:${server.address().port}`;
+  assert.doesNotMatch((await run(['list'])).stdout, /GR-9/);
+  assert.match((await run(['list', '--moved'])).stdout, /GR-9\s.*shipped long ago/);
+  assert.match((await run(['list', '--moved', '--status', 'cancelled'])).stdout, /no tasks/);
+  assert.match((await run(['show', 'GR-9'])).stdout, /shipped long ago/);
+});

@@ -5,7 +5,7 @@
    store. Nothing here touches files. app.js writes the two files in an order that can leave a task in both after a
    crash but never in neither, and everything here treats a task found in both as a stale store copy. */
 import { ApiError } from './tasks.js';
-import { scaleOf } from '../src/core/priorities.js';
+import { restoreRefs } from '../src/core/closed-work.js';
 
 const DAY = 864e5;
 const isClosed = t => t.status === 'done' || t.status === 'cancelled';
@@ -75,11 +75,7 @@ export function withStored(data, store, key) {
 export function bringBack(data, store, stored) {
   if (!data.projects.some(p => p.id === stored.project)) throw new ApiError(409, `${stored.key} cannot come back: its project is gone`);
   if (data.tasks.some(t => sameKey(t.key, stored.key))) throw new ApiError(409, `${stored.key} cannot come back: another task has that key`);
-  const t = structuredClone(stored);
-  if (t.assignee != null && !data.members.some(m => m.id === t.assignee)) t.assignee = null;
-  if (t.priority !== 'none' && !scaleOf(data).some(p => p.id === t.priority)) t.priority = 'none';
-  const live = new Set(data.tasks.map(x => x.id));
-  t.deps = (t.deps || []).filter(d => live.has(d));
+  const t = restoreRefs(data, structuredClone(stored));
   data.tasks.push(t);
   const have = new Set((data.comments || []).map(c => c.id));
   (data.comments ??= []).push(...structuredClone(store.comments.filter(c => c.task === t.id && !have.has(c.id))));
@@ -118,4 +114,23 @@ export function reconcileSave(data, store) {
   }
   dropDeps(data, new Set([...stored].filter(id => !reopened.includes(id))));
   return reopened;
+}
+
+/* Moved tasks for GET /api/closed: in a project (id or key) and matching `q` (title, key or description), newest
+   closed first, at most `limit`, with how many matched. A list leaves out descriptions; GET /api/closed/KEY has them. */
+export function searchStored(store, data, { project, q, limit = 50 } = {}) {
+  const p = project ? data.projects.find(x => x.id === project || sameKey(x.key, project)) : null;
+  const text = (q || '').trim().toLowerCase();
+  const has = s => (s || '').toLowerCase().includes(text);
+  const found = store.tasks
+    .filter(t => (!project || t.project === p?.id) && (!text || has(t.title) || has(t.key) || has((t.desc || '').replace(/<[^>]+>/g, ''))))
+    .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+  return {
+    total: found.length,
+    tasks: found.slice(0, limit).map(t => {
+      const row = { ...t };
+      delete row.desc;
+      return row;
+    }),
+  };
 }
