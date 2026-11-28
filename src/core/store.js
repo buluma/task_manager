@@ -9,6 +9,7 @@ import { hasPending, initialize, needsSeed, push, stage } from './sync.js';
 import { cycleStart } from './cycles.js';
 import { inWorkspace, isWorkspace } from './workspaces.js';
 import { pruneHistory } from './history.js';
+import { addClosed } from './closed-totals.js';
 import { backfillClosedAt } from './tasks.js';
 
 export const STORE_KEY = 'gr8r.v2';
@@ -172,10 +173,21 @@ export const archivedProjectsHere = () => D().projects.filter(p => p.archived &&
 export const isOpen = t => t.status !== 'done' && t.status !== 'cancelled';
 export const isOver = t => t.due && isOpen(t) && diffD(parse(t.due), TODAY) < 0;
 export const commentsOf = tid => D().comments.filter(c => c.task === tid);
+/* Counts of tasks the server moved to closed.json (closed-totals.js): for one project, or for every project this
+   page can see (the same projects allTasks draws from). */
+export const closedOf = pid => addClosed(D().closedTotals, [pid]);
+export const closedHere = () =>
+  addClosed(
+    D().closedTotals,
+    D()
+      .projects.filter(p => canSee(p) && inView(p))
+      .map(p => p.id),
+  );
 export function progressOf(pid) {
   const ts = tasksOf(pid).filter(t => t.status !== 'cancelled');
-  if (!ts.length) return 0;
-  return Math.round((ts.filter(t => t.status === 'done').length / ts.length) * 100);
+  const moved = closedOf(pid).done;
+  if (!ts.length && !moved) return 0;
+  return Math.round(((ts.filter(t => t.status === 'done').length + moved) / (ts.length + moved)) * 100);
 }
 export function taskProg(t) {
   if (t.status === 'done') return 100;
