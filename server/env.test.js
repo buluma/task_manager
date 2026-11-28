@@ -1,15 +1,19 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadEnv, loadRepoEnv } from './env.js';
 
+const dirs = [];
 const tmp = text => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gr8r-env-')), '.env');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gr8r-env-'));
+  dirs.push(dir);
+  const file = path.join(dir, '.env');
   fs.writeFileSync(file, text);
   return file;
 };
+after(() => dirs.forEach(dir => fs.rmSync(dir, { recursive: true, force: true })));
 
 test('loads KEY=VALUE lines, skipping comments and blanks, with quotes and export stripped', () => {
   const file = tmp(
