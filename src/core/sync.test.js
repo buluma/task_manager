@@ -304,3 +304,45 @@ test('a first offline save without a baseline retains new records when reconnect
     seen.stop();
   }
 });
+
+test('reading and saving the whole state allow more time than the revision check, since the state runs to megabytes', async () => {
+  const originalTimeout = AbortSignal.timeout;
+  const waits = [];
+  AbortSignal.timeout = ms => (waits.push(ms), originalTimeout.call(AbortSignal, ms));
+  try {
+    server = { rev: 1, state: ws() };
+    const sync = await fresh();
+    const mine = await sync.pull();
+    mine.data.tasks[0].title = 'saved';
+    await sync.push(mine);
+    assert.equal(server.rev, 2);
+    assert.equal(waits.length, 2);
+    for (const ms of waits) assert.ok(ms >= 30000, `a whole-state transfer waits at least 30s, not ${ms}ms`);
+  } finally {
+    AbortSignal.timeout = originalTimeout;
+  }
+});
+
+test('a tab that cannot read the server and has no cached workspace opens on its last synced baseline, not an empty one', async () => {
+  globalThis.localStorage = memoryStorage();
+  const originalFetch = globalThis.fetch;
+  try {
+    server = { rev: 1, state: ws() };
+    await (await fresh()).initialize(null);
+    globalThis.fetch = async () => {
+      throw new Error('timed out');
+    };
+    // The workspace cache did not fit in storage, so the only local copy is sync's baseline.
+    const sync = await fresh();
+    const shown = await sync.initialize(null);
+    assert.deepEqual(shown, ws(), 'the last state read from the server is shown');
+    globalThis.fetch = originalFetch;
+    shown.data.tasks[0].title = 'edited while the server was slow';
+    await sync.push(shown);
+    assert.equal(server.state.data.tasks.length, 2, 'a save from that tab keeps the workspace');
+    assert.equal(server.state.data.tasks[0].title, 'edited while the server was slow');
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.localStorage;
+  }
+});
