@@ -25,6 +25,7 @@ Gr8r Studio is a personal task manager. One server holds the whole workspace; th
 5. **Verify after every write** with `gr8r show KEY` or `gr8r list`, and report what actually changed, not what you intended.
 6. **Do not commit, push or open PRs unless asked.** Never use `--no-verify`, amend or force-push.
 7. **Write as the agent.** Register yourself once (`gr8r agent add Claude`), then put `--as Claude` on every write (or export `GR8R_AGENT=Claude`), so comments and activity are logged to you and not to the owner. Without it your writes look like ShadowWalker's.
+8. **Keep comments short.** A progress or completion comment says what changed, how it was checked and what is left, in a few lines (aim for under 800 characters). Link the PR, commit or file instead of pasting diffs, logs or whole reports, and edit your last comment (`gr8r comment edit`) rather than adding another that repeats it. Comments are never pruned and the whole workspace travels on every sync, so a long comment costs every load and save from then on; agent comments are most of the state's growth.
 
 ## Commands
 
