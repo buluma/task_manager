@@ -121,6 +121,8 @@ Register an agent once with `gr8r agent add NAME`, then put `--as NAME` on any c
 
 When an agent comments on or moves a task, you get an Inbox item without it doing anything extra. Your own writes, and backdated comments, raise nothing. Use `--type needs` when an agent is blocked on you: it shows on the Inbox "Needs you" tab and lights the sidebar badge, which `update` items do not.
 
+Read Inbox items are dropped after 30 days and activity after 90; unread items stay until read.
+
 ```bash
 gr8r agent add Claude
 gr8r comment GR-3 "tests pass" --as Claude

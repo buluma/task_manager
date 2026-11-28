@@ -39,6 +39,40 @@ test('save caches and stages the edit before the debounce timer runs', async () 
   }
 });
 
+test('save drops history past its retention window before caching and staging', async () => {
+  const writes = new Map();
+  localStorage.setItem = (key, value) => writes.set(key, JSON.parse(value));
+  const { activity, notifs } = S.data;
+  const old = Date.now() - 400 * 864e5;
+  try {
+    S.data.activity = [
+      { id: 'a-old', at: old },
+      { id: 'a-new', at: Date.now() },
+    ];
+    S.data.notifs = [
+      { id: 'n-read', read: true, at: old },
+      { id: 'n-unread', read: false, at: old },
+    ];
+    save();
+    clearTimeout((await import('./store.js'))._saveT);
+    const { SYNC_KEY } = await import('./sync.js');
+    for (const saved of [writes.get('gr8r.v2'), writes.get(SYNC_KEY).pending]) {
+      assert.deepEqual(
+        saved.data.activity.map(a => a.id),
+        ['a-new'],
+      );
+      assert.deepEqual(
+        saved.data.notifs.map(n => n.id),
+        ['n-unread'],
+      );
+    }
+  } finally {
+    S.data.activity = activity;
+    S.data.notifs = notifs;
+    localStorage.setItem = () => {};
+  }
+});
+
 test('remote adoption updates all shared settings and views while keeping device UI state', async () => {
   const original = { data: S.data, prefs: S.prefs, views: S.views };
   const collapsed = S.ui.collapsed;

@@ -13,6 +13,7 @@ import { createNotification, listNotifications, setRead } from './notifications.
 import { addAgent, findAgent, listAgents } from './agents.js';
 import { changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
+import { pruneHistory } from '../src/core/history.js';
 import { createPrStates, createPullLister, linkedPrRefs, prEvent, prKeysIn, reviewPrs } from './github.js';
 import { addPriority, deletePriority, listPriorities, patchPriority } from './priorities.js';
 import { changeLabel, createLabel, deleteLabel, listLabels } from './labels.js';
@@ -193,6 +194,7 @@ export function createApp({
     } catch (e) {
       throw new ApiError(400, e.message);
     }
+    pruneHistory(state.data, now().getTime());
     const next = { rev: rev + 1, state };
     writeStored(dataFile, next);
     current = next;
@@ -208,6 +210,7 @@ export function createApp({
     if (actor) state.data.actor = actor;
     const result = change(state.data, state.prefs, localIso(now()), now().getTime());
     delete state.data.actor;
+    pruneHistory(state.data, now().getTime());
     const next = { rev: current.rev + 1, state };
     writeStored(dataFile, next);
     current = next;
