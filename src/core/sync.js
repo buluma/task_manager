@@ -5,6 +5,8 @@ const URL_STATE = '/api/state';
 const RETRY_MS = 5000;
 const POLL_MS = 5000;
 const MAX_MERGES = 3;
+/* The whole state runs to megabytes, so reading or saving it over a slow tailnet link takes far longer than the revision check. */
+const STATE_TIMEOUT_MS = 30000;
 export const SYNC_KEY = 'gr8r.sync.v1';
 
 let rev = 0;
@@ -38,7 +40,9 @@ export async function initialize(local) {
     // An older installation, blocked storage or corrupt metadata can still use its workspace cache.
   }
   if (pending) return structuredClone(pending);
-  return (await pull()) || local;
+  // Without a reachable server or a workspace cache (it may not fit in storage), the baseline is the newest copy this tab has;
+  // falling through to an empty workspace would show nothing, and a save from it could replace the workspace.
+  return (await pull()) || local || (base ? structuredClone(base) : null);
 }
 
 export const hasPending = () => !!pending;
@@ -53,7 +57,7 @@ export function stage(state) {
 }
 
 async function latest() {
-  const r = await fetch(URL_STATE, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+  const r = await fetch(URL_STATE, { cache: 'no-store', signal: AbortSignal.timeout(STATE_TIMEOUT_MS) });
   if (r.status === 404) return { rev: 0, state: null };
   if (!r.ok) throw new Error(`sync failed: ${r.status}`);
   return r.json();
@@ -114,7 +118,7 @@ export async function push(state) {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ baseRev: rev, state: sent }),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(STATE_TIMEOUT_MS),
       });
       if (r.status === 409) {
         const now = merges++ < MAX_MERGES ? await latest() : null;
