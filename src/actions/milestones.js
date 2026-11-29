@@ -6,7 +6,7 @@ import { MilestoneError, addMilestone, changeMilestone, removeMilestone } from '
 import { S, proj } from '../core/store.js';
 import { mutate, toast } from '../ui/toast.js';
 import { openModal } from '../overlays/modals.js';
-import { A, restore, snapshot } from './actions.js';
+import { A, snapshot, undoToast } from './actions.js';
 
 const top = () => S.ui.modals[S.ui.modals.length - 1];
 
@@ -39,5 +39,5 @@ A.milestoneSubmit = () => {
 A.delMilestone = () => {
   const m = top();
   const snap = snapshot();
-  if (edit(p => removeMilestone(p, m.name))) toast(`Deleted ${m.name}`, { action: 'Undo', onAction: () => restore(snap) });
+  if (edit(p => removeMilestone(p, m.name))) undoToast(`Deleted ${m.name}`, snap);
 };

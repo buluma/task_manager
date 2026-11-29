@@ -27,6 +27,7 @@ export const page = { root: null };
 const document = new Proxy(inert, {
   get: (_, k) => {
     if (k === 'addEventListener') return (type, fn) => (listeners[type] ??= []).push(fn);
+    if (k === 'createElement' && page.createElement) return page.createElement;
     if (k === 'querySelector') return sel => fields[sel] ?? page.root?.querySelector(sel) ?? inert;
     if (k === 'querySelectorAll') return sel => (page.root ? page.root.querySelectorAll(sel) : []);
     return inert;

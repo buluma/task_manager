@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeState } from './merge.js';
+import { mergeState, revertState } from './merge.js';
 import { addTask, changeTask } from './tasks.js';
 import { normalizeState } from '../../server/state.js';
 
@@ -12,6 +12,18 @@ const ws = (tasks, extra = {}) => ({
   collapsed: false,
 });
 const copy = v => JSON.parse(JSON.stringify(v));
+
+test('Undo restores a deleted project, task and sidebar entry alongside a newly added project', () => {
+  const before = ws([task('t1')]).data;
+  const after = ws([], { projects: [], projOrder: [] }).data;
+  const project = { id: 'p2', key: 'NEW', seq: 0 };
+  const current = { ...after, projects: [project], projOrder: [project.id] };
+
+  const restored = revertState(before, after, current);
+  assert.deepEqual(restored.tasks, before.tasks);
+  assert.deepEqual(restored.projects, [...before.projects, project]);
+  assert.deepEqual(restored.projOrder, ['p1', 'p2']);
+});
 
 test('a side that changed nothing takes the other side whole', () => {
   const base = ws([task('t1'), task('t2')]);

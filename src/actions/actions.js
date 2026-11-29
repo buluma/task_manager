@@ -5,6 +5,7 @@ import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core
 import { PR, PSTAT, toggleLabel } from '../core/constants.js';
 import { adoptPriorities, defaultPriority } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
+import { revertState } from '../core/merge.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
@@ -91,10 +92,14 @@ export function confirmDlg(o) {
   openModal({ type: 'confirm', ...o });
 }
 export function snapshot() {
-  return JSON.stringify(S.data);
+  return structuredClone(S.data);
 }
-export function restore(snap) {
-  S.data = JSON.parse(snap);
+export function undoToast(msg, before) {
+  const after = snapshot();
+  toast(msg, { action: 'Undo', onAction: () => restore(before, after) });
+}
+export function restore(before, after) {
+  S.data = revertState(before, after, S.data);
   adoptPriorities(S.data);
   adoptLabels(S.data);
   save();
@@ -437,7 +442,7 @@ A.archiveTask = el => {
   S.ui.pop = null;
   if (S.ui.drawer === t.id) S.ui.drawer = null;
   mutate(() => archiveTask(D(), t, asMe()));
-  toast(`Archived “${t.title}”`, { action: 'Undo', onAction: () => restore(snap) });
+  undoToast(`Archived “${t.title}”`, snap);
 };
 /* Closes the drawer and drops the selection on tasks that no longer exist. */
 function forgetTasks(ids) {
@@ -454,7 +459,7 @@ A.delTask = el => {
   if (!t) return;
   const run = () => {
     const snap = snapshot();
-    if (mutate(() => deleteTasks([t.id]))) toast(`Deleted “${t.title}”`, { action: 'Undo', onAction: () => restore(snap) });
+    if (mutate(() => deleteTasks([t.id]))) undoToast(`Deleted “${t.title}”`, snap);
   };
   if (S.prefs.confirmDel === false && !el.dataset.demo) return run();
   confirmDlg({
@@ -801,7 +806,7 @@ A.delComment = el => {
   const c = D().comments.find(x => x.id === el.dataset.id);
   const snap = snapshot();
   mutate(() => removeComment(D(), c));
-  toast('Comment deleted', { action: 'Undo', onAction: () => restore(snap) });
+  undoToast('Comment deleted', snap);
 };
 /* Images pasted or dropped into a comment box are uploaded and put into the draft as markdown, at the caret. */
 async function attachImages(ta, files) {
@@ -971,7 +976,7 @@ A.bulkDelete = () => {
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (mutate(() => deleteTasks(ids))) toast(`Deleted ${count}`, { action: 'Undo', onAction: () => restore(snap) });
+      if (mutate(() => deleteTasks(ids))) undoToast(`Deleted ${count}`, snap);
     },
   });
 };
@@ -1151,15 +1156,14 @@ A.colDoneAll = el => {
     return;
   }
   const snap = snapshot();
-  if (mutate(() => ts.forEach(t => applyPatch(t, { status: 'done' }))))
-    toast(`Marked ${ts.length} tasks as done`, { action: 'Undo', onAction: () => restore(snap) });
+  if (mutate(() => ts.forEach(t => applyPatch(t, { status: 'done' })))) undoToast(`Marked ${ts.length} tasks as done`, snap);
 };
 A.colArchive = el => {
   const ts = colTasks(S.ui.pop.key, el.dataset.id);
   S.ui.pop = null;
   const snap = snapshot();
   if (mutate(() => ts.forEach(t => archiveTask(D(), t, asMe()))))
-    toast(`Archived ${ts.length} ${el.dataset.id === 'cancelled' ? 'cancelled' : 'completed'} tasks`, { action: 'Undo', onAction: () => restore(snap) });
+    undoToast(`Archived ${ts.length} ${el.dataset.id === 'cancelled' ? 'cancelled' : 'completed'} tasks`, snap);
 };
 A.colSortPrio = el => {
   const ts = colTasks(S.ui.pop.key, el.dataset.id).sort((a, b) => PR[b.priority].w - PR[a.priority].w);
@@ -1367,7 +1371,7 @@ A.archiveProject = el => {
       const snap = snapshot();
       if (mutate(() => archiveProject(p, Date.now()))) {
         if (S.ui.route === 'project' && S.ui.params.id === p.id) go('projects');
-        toast(`Archived ${p.name}`, { action: 'Undo', onAction: () => restore(snap) });
+        undoToast(`Archived ${p.name}`, snap);
       }
     },
   });
@@ -1399,7 +1403,7 @@ A.delProject = el => {
         })
       ) {
         if (S.ui.route === 'project' && S.ui.params.id === p.id) go('projects');
-        toast(`Deleted ${p.name}`, { action: 'Undo', onAction: () => restore(snap) });
+        undoToast(`Deleted ${p.name}`, snap);
       }
     },
   });
@@ -1461,7 +1465,7 @@ A.shareRemove = el => {
   mutate(() => {
     p.members = p.members.filter(x => x !== mid);
   });
-  toast(`Removed ${mem(mid).name}`, { action: 'Undo', onAction: () => restore(snap) });
+  undoToast(`Removed ${mem(mid).name}`, snap);
 };
 A.invite = () => {
   S.ui.inviteDraft = '';
@@ -1516,7 +1520,7 @@ A.removeMember = el => {
       const snap = snapshot();
       if (mutate(() => removeMember(D(), m))) {
         if (S.ui.route === 'member') go('members');
-        toast(`Removed ${m.name}`, { action: 'Undo', onAction: () => restore(snap) });
+        undoToast(`Removed ${m.name}`, snap);
       }
     },
   });

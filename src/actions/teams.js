@@ -8,7 +8,7 @@ import { addTeam, removeTeam, setTeamMembers } from '../core/teams.js';
 import { mutate, toast } from '../ui/toast.js';
 import { go, render } from '../shell/render.js';
 import { openModal } from '../overlays/modals.js';
-import { A, IN, confirmDlg, restore, snapshot } from './actions.js';
+import { A, IN, confirmDlg, snapshot, undoToast } from './actions.js';
 
 A.newTeam = () => {
   S.ui.pop = null;
@@ -98,7 +98,7 @@ A.delTeam = el => {
       const snap = snapshot();
       if (mutate(() => removeTeam(D(), t))) {
         if (S.ui.route === 'team') go('teams');
-        toast(`Deleted ${t.name}`, { action: 'Undo', onAction: () => restore(snap) });
+        undoToast(`Deleted ${t.name}`, snap);
       }
     },
   });

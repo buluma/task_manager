@@ -118,3 +118,18 @@ export function mergeState(base, mine, theirs) {
   const state = merge3(base, mine, theirs, [], conflicts);
   return { state, conflicts: rekey(state?.data, base?.data, mine?.data, theirs?.data, conflicts) };
 }
+
+/* Treat the action's result as the common ancestor, so the change from after to before is the inverse.
+   Later changes win conflicts, and the usual key repair applies to any restored tasks. */
+export function revertState(before, after, current) {
+  const { state } = mergeState({ data: after }, { data: before }, { data: current });
+  // Project order contains ids directly. Restore removed entries alongside any projects added since.
+  if (!eq(before.projOrder, after.projOrder)) {
+    const records = (ids = []) => ids.map(id => ({ id }));
+    const projects = new Set(state.data.projects.map(p => p.id));
+    state.data.projOrder = mergeList(records(after.projOrder), records(before.projOrder), records(current.projOrder), ['data', 'projOrder'], [])
+      .map(p => p.id)
+      .filter(id => projects.has(id));
+  }
+  return state.data;
+}
