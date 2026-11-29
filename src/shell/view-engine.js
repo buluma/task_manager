@@ -111,6 +111,10 @@ export function applyView(ts, v) {
   }
   return sortTasks(out, v.sort);
 }
+export function visibleBoardTasks(ts, v) {
+  const tasks = applyView(ts, v);
+  return S.prefs.showDoneBoard === false ? tasks.filter(isOpen) : tasks;
+}
 export function sortTasks(ts, s) {
   const d = s.dir || 1;
   const a = [...ts];
