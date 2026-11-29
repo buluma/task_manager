@@ -47,7 +47,7 @@ export function prepareNotification(data, input, by = actorOf(data)) {
     const index = (data.notifs ?? []).findIndex(n => n.by === by && n.task === t.id && n.type === type && n.dedupeKey === dedupeKey);
     if (index !== -1) {
       const previous = data.notifs[index];
-      if (previous.snippet === snippet) return { unchanged: previous };
+      if (previous.text === text && previous.snippet === snippet) return { unchanged: previous };
       return {
         apply: (draft, now) => Object.assign(draft.notifs[index], { text, snippet, at: now, read: false }),
       };

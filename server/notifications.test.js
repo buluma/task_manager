@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app.js';
+import { createNotification, setRead } from './notifications.js';
 
 let NOW = new Date(2026, 9, 17, 12, 0, 0);
 const fixture = () => ({
@@ -110,6 +111,23 @@ test('concurrent notification retries persist one Inbox item for a task', async 
     replies.map(reply => reply.body.notification.id),
     [saved.id, saved.id],
   );
+});
+
+test('a text-only change refreshes a deduplicated notification', async () => {
+  const t = await task();
+  const {
+    state: { data },
+  } = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  const notice = { task: t.key, type: 'needs', text: 'Check agent pickup', snippet: 'No runner route.', dedupeKey: 'runner-eligibility' };
+  const first = createNotification(data, notice, NOW.getTime());
+  setRead(data, first.id, { read: true });
+  const at = NOW.getTime() + 60_000;
+  const text = 'Agent pickup needs attention';
+  const expected = { ...first, text, at, read: false };
+
+  const changed = createNotification(data, { ...notice, text }, at);
+  assert.deepEqual(changed, expected);
+  assert.deepEqual(data.notifs, [expected]);
 });
 
 test('unchanged runner notices preserve the workspace revision and file', async () => {
