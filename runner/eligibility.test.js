@@ -132,3 +132,41 @@ test('a dependency the runner will pick up itself is not reported, but every oth
   assert.equal(notices.length, 1);
   assert.match(notices[0].snippet, /^Waiting for OPS-3 \(archived\) before pickup/);
 });
+
+test('ready tasks are queued by priority weight, then earliest due date, then creation time', async () => {
+  const ready = (id, patch) => ({ ...task, id, key: `OPS-${id}`, deps: [], ...patch });
+  const tasks = [
+    ready(1, { priority: 'low', created: 1 }),
+    ready(2, { priority: 'urgent', created: 5 }),
+    ready(3, { priority: 'high', due: '2026-12-09', created: 2 }),
+    ready(4, { priority: 'high', due: '2026-12-02', created: 4 }),
+    ready(5, { priority: 'high', created: 0 }),
+    ready(6, { priority: 'high', due: '2026-12-02', created: 3 }),
+    ready(7, { priority: 'retired-level', created: 0 }),
+    ready(8, { created: 6 }),
+  ];
+  const queue = await queueTasks({ projects: [project], tasks }, config, () => assert.fail('unexpected notice'));
+  // Urgent first. Among the highs, the earliest due date wins, creation time settles equal dates, and no date goes last.
+  // Low (weight 1) comes next. A priority missing from the scale and no priority both count as weight 0, in creation order.
+  assert.deepEqual(
+    queue.map(t => t.key),
+    ['OPS-2', 'OPS-6', 'OPS-4', 'OPS-3', 'OPS-5', 'OPS-1', 'OPS-7', 'OPS-8'],
+  );
+});
+
+test('the pickup order follows an edited priority scale', async () => {
+  const tasks = [
+    { ...task, id: 'a', key: 'OPS-10', priority: 'p1', created: 1 },
+    { ...task, id: 'b', key: 'OPS-11', priority: 'p9', created: 2 },
+  ];
+  const priorities = [
+    { id: 'p9', name: 'Fire', w: 9 },
+    { id: 'p1', name: 'Someday', w: 1 },
+    { id: 'none', name: 'No priority', w: 0 },
+  ];
+  const queue = await queueTasks({ priorities, projects: [project], tasks }, config, () => assert.fail('unexpected notice'));
+  assert.deepEqual(
+    queue.map(t => t.key),
+    ['OPS-11', 'OPS-10'],
+  );
+});
