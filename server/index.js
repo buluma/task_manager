@@ -34,9 +34,9 @@ const app = createApp({ dataFile, distDir, token, allowedHosts, githubToken, clo
 await listenAll(app, port, hosts);
 
 /* The PR finder links PRs in each project's repo to the tasks they name and moves a task to Review when its PR opens;
-   then tasks in Review move to Done when their linked PR merges (app.js). Open PRs are cached for 10 minutes
-   (github.js), so checking more often than that would not see a merge any sooner. */
-const PR_SYNC_MS = 10 * 60e3;
+   then tasks in Review move to Done when their linked PR merges (app.js). The PR list is fetched fresh each time, and a
+   cached state that the list contradicts is dropped (github.js), so a merge is seen on the first check after it. */
+const PR_SYNC_MS = 5 * 60e3;
 const syncPrs = async () => {
   try {
     for (const line of await app.syncProjectPrs()) console.log(`PR finder: ${line}`);
