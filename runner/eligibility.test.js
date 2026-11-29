@@ -178,3 +178,22 @@ test('the pickup order follows an edited priority scale', async () => {
     ['OPS-11', 'OPS-10'],
   );
 });
+
+test('ready tasks in a dependency cycle produce one Needs you notice while independent work queues', async () => {
+  const a = { ...task, deps: ['t2'] };
+  const b = { ...task, id: 't2', key: 'OPS-2', deps: ['t1'] };
+  const c = { ...task, id: 't3', key: 'OPS-3' };
+  const notices = [];
+
+  for (const tasks of [
+    [a, b, c],
+    [b, c, a],
+  ]) {
+    notices.length = 0;
+    assert.deepEqual(await queueTasks({ projects: [project], tasks }, config, notice => notices.push(notice)), [c]);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].type, 'needs');
+    assert.equal(notices[0].task, 'OPS-1');
+    assert.match(notices[0].snippet, /OPS-1 → OPS-2 → OPS-1/);
+  }
+});
