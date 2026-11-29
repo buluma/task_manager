@@ -325,19 +325,23 @@ export function createApp({
       return keys;
     });
   }
-  /* A write to a task that was moved to closed.json brings it back first (the state is written before closed.json
-     drops it); reads of one are answered from the store (withStored) without bringing it back. */
-  function bringBackForWrite(key) {
-    if (!current || current.state.data.tasks.some(t => t.key.toLowerCase() === String(key).toLowerCase())) return;
-    const stored = findStored(closed, key);
-    if (!stored) return;
-    mutateAs(undefined, d => {
-      bringBack(d, closed, stored);
-      setTotals(d, summarizeClosed(closed.tasks.filter(t => t.id !== stored.id)));
+  /* Restore moved work on the same draft as its edit. Keep the closed copy until that draft is durable. */
+  function mutateTaskAs(actor, key, change) {
+    let after;
+    const result = mutateAs(actor, (d, prefs, today, t) => {
+      rollCycles(d.tasks, cycleStart(today, +(prefs?.weekStart ?? 1)));
+      const stored = !findStored(d, key) && findStored(closed, key);
+      if (stored) bringBack(d, closed, stored);
+      const result = change(d, prefs, today, t);
+      if (stored) {
+        after = { ...closed };
+        dropStored(after, [stored.id]);
+        setTotals(d, summarizeClosed(after.tasks));
+      }
+      return result;
     });
-    const after = { ...closed };
-    dropStored(after, [stored.id]);
-    saveClosed(after);
+    if (after) saveClosed(after);
+    return result;
   }
   const taskView = key => withStored(needState().data, closed, key);
   const needState = () => {
@@ -408,7 +412,8 @@ export function createApp({
       return json(res, 200, { task: t, comments: closed.comments.filter(c => c.task === t.id) });
     }
     authorize(req, res);
-    rollDue();
+    const taskWrite = what === 'tasks' && parts.length >= 2 && method !== 'GET';
+    if (!taskWrite) rollDue();
     // Uploaded images nothing points to any more (files.js); a GET only lists them.
     if (what === 'files' && key === 'unreferenced' && parts.length === 2) {
       allow('GET', 'DELETE');
@@ -422,7 +427,7 @@ export function createApp({
     // X-Gr8r-Agent attributes a write to a registered agent; it is not authentication (see agents.js).
     const named = req.headers['x-gr8r-agent'];
     const actor = named === undefined ? undefined : findAgent(needState().data, named).id;
-    const mutate = change => mutateAs(actor, change);
+    const mutate = change => (taskWrite ? mutateTaskAs(actor, key, change) : mutateAs(actor, change));
     if (what === 'agents' && parts.length === 1) {
       allow('GET', 'POST');
       if (method === 'GET') return json(res, 200, { agents: listAgents(needState().data) });
@@ -537,7 +542,6 @@ export function createApp({
       const body = await readJson(req, 'priority');
       return json(res, 200, { priority: mutate(d => patchPriority(d, key, body)) });
     }
-    if (what === 'tasks' && parts.length >= 2 && method !== 'GET') bringBackForWrite(key);
     if (what === 'tasks' && parts.length === 1) {
       allow('GET', 'POST');
       if (method === 'GET') {
@@ -577,13 +581,14 @@ export function createApp({
       allow('POST');
       const url = validatePrLink(await readJson(req, 'PR link'));
       const data = needState().data;
-      const existing = existingPrLink(data, findTask(data, key), url);
-      if (existing) return json(res, 200, { comment: existing, created: false });
-      return json(
-        res,
-        201,
-        mutate((d, p, today, t) => linkPr(d, findTask(d, key), url, t)),
-      );
+      const live = findStored(data, key);
+      const existing = live && existingPrLink(data, live, url);
+      if (existing) {
+        rollDue();
+        return json(res, 200, { comment: existing, created: false });
+      }
+      const result = mutate((d, p, today, t) => linkPr(d, findTask(d, key), url, t));
+      return json(res, result.created ? 201 : 200, result);
     }
     if (what === 'tasks' && parts[2] === 'comments' && parts.length === 3) {
       allow('GET', 'POST');
