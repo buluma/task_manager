@@ -1,7 +1,7 @@
 /* ---------- WORKSPACE TASKS ---------- */
 import { ic } from '../core/icons.js';
 import { allTasks, canSee, visibleProjects } from '../core/store.js';
-import { applyView, groupTasks, viewOf, viewToolbar } from '../shell/view-engine.js';
+import { applyView, groupTasks, viewOf, viewToolbar, visibleBoardTasks } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { boardHtml } from '../views/board.js';
 import { tableHtml } from '../views/table.js';
@@ -10,7 +10,7 @@ export function tasksView() {
   const key = 'tasks';
   const v = viewOf(key);
   const mode = (v.mode ||= 'list');
-  const ts = applyView(allTasks(), v);
+  const ts = (mode === 'board' ? visibleBoardTasks : applyView)(allTasks(), v);
   const groups = mode === 'board' || mode === 'table' ? null : groupTasks(ts, v.group);
   return { key, mode, ts, groups };
 }

@@ -44,9 +44,9 @@ function renderTasks(mode) {
   return pageTasks();
 }
 
-for (const [page, render] of [
-  ['Project', renderProject],
-  ['Tasks', renderTasks],
+for (const [page, key, render] of [
+  ['Project', 'p:p1', renderProject],
+  ['Tasks', 'tasks', renderTasks],
 ]) {
   test(`${page} board honors the completed tasks setting`, () => {
     setup();
@@ -57,6 +57,33 @@ for (const [page, render] of [
       assert.deepEqual(cards, checked ? titles : [titles[0]]);
     }
   });
+
+  for (const [scenario, checked, filter, archived] of [
+    ['completed tasks hidden', false, {}, []],
+    ['completed tasks shown', true, {}, ['t2', 't3']],
+    ['a label filter', true, { filters: [{ f: 'labels', op: 'is', v: ['bug'] }] }, ['t2']],
+    ['a search query', true, { q: 'cancelled_card' }, ['t3']],
+  ]) {
+    test(`${page} board archives only visible cards with ${scenario}`, () => {
+      setup();
+      S.data.tasks[1].labels = ['bug'];
+      showCompleted(checked);
+      Object.assign(viewOf(key), filter);
+      const html = render('board');
+      for (const { id, status, title } of S.data.tasks.filter(t => t.status !== 'todo')) {
+        assert.ok(html.includes(`data-ctx="column" data-id="${status}" data-key="${key}"`));
+        assert.equal(html.includes(`data-drag-card="${id}"`), archived.includes(id), title);
+      }
+      for (const status of ['done', 'cancelled']) {
+        S.ui.pop = { key };
+        app.A.colArchive({ dataset: { id: status } });
+      }
+      assert.deepEqual(
+        S.data.tasks.filter(t => t.archived).map(t => t.id),
+        archived,
+      );
+    });
+  }
 
   test(`${page} list and table are unaffected by the completed tasks setting`, () => {
     setup();

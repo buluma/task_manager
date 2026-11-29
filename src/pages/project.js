@@ -6,7 +6,7 @@ import { ic } from '../core/icons.js';
 import { PSTAT } from '../core/constants.js';
 import { D, S, canSee, proj, tasksOf } from '../core/store.js';
 import { avStack, empty, pIcon } from '../ui/helpers.js';
-import { applyView, groupTasks, viewOf, viewToolbar } from '../shell/view-engine.js';
+import { applyView, groupTasks, viewOf, viewToolbar, visibleBoardTasks } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { page404, stateDenied } from './errors.js';
 import { projNotes } from '../views/project-notes.js';
@@ -41,7 +41,7 @@ function projectTaskView(p, tab, views) {
     type = sv.type;
   }
   const v = viewOf(key);
-  const ts = applyView(tasksOf(p.id), v);
+  const ts = (type === 'board' ? visibleBoardTasks : applyView)(tasksOf(p.id), v);
   const groups = type === 'list' ? groupTasks(ts, v.group) : null;
   return { key, type, ts, groups };
 }
