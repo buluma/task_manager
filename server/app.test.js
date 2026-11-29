@@ -145,7 +145,10 @@ test('a normal save rotates the primary into the backup without re-reading it', 
 
   const readFile = t.mock.method(fs, 'readFileSync');
   assert.equal((await put({ baseRev: primary.rev, state: workspace([]) })).status, 200);
-  assert.equal(readFile.mock.calls.some(call => call.arguments[0] === dataFile), false);
+  assert.equal(
+    readFile.mock.calls.some(call => call.arguments[0] === dataFile),
+    false,
+  );
   assert.deepEqual(JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8')), primary);
 });
 
