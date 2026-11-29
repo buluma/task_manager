@@ -1,6 +1,7 @@
 /* =====================================================================
    PAGES
    ===================================================================== */
+import { memberName } from '../core/members.js';
 import { ago, esc, fmtDate, relDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, ST } from '../core/constants.js';
@@ -142,7 +143,6 @@ function bulkBar(ids) {
 
 /* ---------- activity rendering ---------- */
 export function actHtml(a, opt = {}) {
-  const m = mem(a.by);
   const t = a.task ? task(a.task) : null;
   const p = a.project ? proj(a.project) : null;
   const obj = t
@@ -150,7 +150,7 @@ export function actHtml(a, opt = {}) {
     : p
       ? `<span class="obj" data-a="go" data-r="project" data-id="${p.id}">${esc(p.name)}</span>`
       : '';
-  return `<div class="fitem">${av(a.by, 'sm')}<div class="grow"><b>${esc(m?.id === D().me ? 'You' : m?.name || 'Someone')}</b> <span class="muted">${esc(a.verb)}</span> ${obj} ${a.extra ? `<span class="muted">${esc(a.extra)}</span>` : ''}${opt.proj && p && t ? ` <span class="faint">in ${esc(p.name)}</span>` : ''}</div><time>${ago(a.at)}</time></div>`;
+  return `<div class="fitem">${av(a.by, 'sm')}<div class="grow"><b>${esc(a.by === D().me && mem(a.by) ? 'You' : memberName(D(), a.by))}</b> <span class="muted">${esc(a.verb)}</span> ${obj} ${a.extra ? `<span class="muted">${esc(a.extra)}</span>` : ''}${opt.proj && p && t ? ` <span class="faint">in ${esc(p.name)}</span>` : ''}</div><time>${ago(a.at)}</time></div>`;
 }
 export function miniRow(t, opt = {}) {
   const p = proj(t.project);
