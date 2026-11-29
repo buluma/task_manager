@@ -4,7 +4,7 @@ import { sameLabel } from '../src/core/constants.js';
 import { loadRepoEnv } from '../server/env.js';
 import { runClaimTick, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
-import { createPublishStages, validPublishRepo } from './publish.js';
+import { createPublishRouter, publishRepos } from './publish.js';
 import { createClaude, createReviewStages } from './review.js';
 import { runnerStatus } from './status.js';
 
@@ -47,11 +47,10 @@ async function main() {
   const claude = apiKey ? createClaude({ apiKey, model: claudeModel }) : null;
   // Only the publisher needs this credential. Keep it out of subprocess environments.
   delete process.env.GR8R_RUNNER_GITHUB_TOKEN;
-  if (publishRepo || publishToken) {
-    if (!publishRepo || !validPublishRepo(publishRepo) || !publishToken?.trim())
-      throw new Error('Set the runner GitHub repository and its scoped token together');
-    if (!claude || !Object.values(config).some(entry => entry.repo.toLowerCase() === publishRepo.toLowerCase()))
-      throw new Error('Publishing requires an allowlisted GitHub repository and an enabled review loop');
+  const repos = publishRepos(publishRepo, config);
+  if (repos.length || publishToken) {
+    if (!repos.length || !publishToken?.trim()) throw new Error('Set the runner GitHub repositories and their scoped token together');
+    if (!claude) throw new Error('Publishing requires an enabled review loop');
   }
 
   async function api(route, body, method = body ? 'POST' : 'GET', agent = 'Runner') {
@@ -93,7 +92,7 @@ async function main() {
           routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
         })
       : {};
-    if (publishToken) Object.assign(stages, createPublishStages({ dir, repo: publishRepo, token: publishToken, routeFor, api }));
+    if (publishToken) Object.assign(stages, createPublishRouter({ dir, repos, token: publishToken, routeFor, api }));
     await runClaimTick(claims, {
       tasks: data.tasks,
       async queue() {
