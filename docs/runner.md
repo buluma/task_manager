@@ -60,7 +60,7 @@ To run a reviewed brief for an allowlisted project, supply the CLIProxyAPI clien
 node runner/implement.js GR8R /absolute/path/to/native/codex gpt-6.2-sol < reviewed-brief.md
 ```
 
-The command prints the checkout path and validated commit. Run the isolation, relay and commit smoke tests on Heimdal with `GR8R_TEST_SANDBOX=1 bun test --isolate runner/implementation.test.js runner/inference.test.js`. They use a fixture executable and a simulated upstream.
+The command prints the checkout path and validated commit. Run the isolation, relay and commit smoke tests on Heimdal with `GR8R_TEST_SANDBOX=1 bun test --isolate runner/implementation.test.js runner/inference.test.js`. They use a fixture executable and a simulated upstream. GitHub CI skips them, and the runner can't run them on a candidate: they need Bubblewrap and the systemd user manager, which the review sandbox shuts out, and running them on the host would run unreviewed code outside the sandbox. Run them on the merged `main` before each deploy instead (see the deploy steps in `CLAUDE.md`).
 
 ## Publishing handoff
 
