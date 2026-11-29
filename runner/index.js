@@ -40,6 +40,7 @@ async function main() {
     GR8R_RUNNER_CODEX_BIN: codexBin,
     GR8R_RUNNER_GITHUB_REPO: publishRepo,
     GR8R_RUNNER_GITHUB_TOKEN: publishToken,
+    GR8R_RUNNER_APP_URL: appUrl,
   } = process.env;
   const configured = [apiKey, claudeModel, codexModel, codexBin];
   if (configured.some(Boolean) && !configured.every(Boolean))
@@ -93,7 +94,7 @@ async function main() {
           routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
         })
       : {};
-    if (publishToken) Object.assign(stages, createPublishRouter({ dir, repos, token: publishToken, routeFor, api }));
+    if (publishToken) Object.assign(stages, createPublishRouter({ dir, repos, token: publishToken, appUrl, routeFor, api }));
     return {
       tasks: data.tasks,
       async queue() {
