@@ -1,3 +1,5 @@
+import { descriptionToText } from '../src/core/description-text.js';
+
 const MARKER = 'Runner context:';
 const ENTRY_POINT =
   /^(?:README(?:\.[^/]+)?|AGENTS\.md|CLAUDE\.md|package\.json|bun\.lockb?|pyproject\.toml|pytest\.ini|go\.mod|Cargo\.toml|Gemfile|Makefile|(?:vite|vitest|jest|playwright)\.config\.[^/]+)$/i;
@@ -24,7 +26,7 @@ export async function captureContext(dir, task, route, workspace, inspectBase) {
   const fields = {
     key: bounded(task.key, 32, 'task key'),
     title: bounded(task.title, 500, 'task title'),
-    description: bounded(task.desc, 32_000, 'description'),
+    description: bounded(descriptionToText(task.desc), 32_000, 'description'),
     subtasks: entries(task.subtasks || [], 24, 'subtasks', subtask => ({
       id: bounded(subtask.id, 128, 'subtask IDs'),
       title: bounded(subtask.title, 240, 'subtask titles'),
