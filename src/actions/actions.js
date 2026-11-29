@@ -14,7 +14,7 @@ import { addProject, changeProject, repoName } from '../core/projects.js';
 import { isWorkspace, workspaceOf } from '../core/workspaces.js';
 import { addMembers, removeMember } from '../core/members.js';
 import { addSub, removeSub, setSubDone } from '../core/subtasks.js';
-import { displayedSelection } from '../core/selection.js';
+import { displayedSelection, listDisplay } from '../core/selection.js';
 import {
   D,
   S,
@@ -38,6 +38,10 @@ import {
 import { effectiveDark } from '../core/theme.js';
 import { mutate, toast } from '../ui/toast.js';
 import { autosize, focusKey, fxSet, go, render } from '../shell/render.js';
+import { tasksView } from '../pages/tasks.js';
+import { projectListView } from '../pages/project.js';
+import { myTasksView } from '../pages/my-tasks.js';
+import { cyclesView } from '../pages/cycles.js';
 import { viewOf } from '../shell/view-engine.js';
 import { TEMPLATES, closeModal, openModal } from '../overlays/modals.js';
 import { closePop, openPop, tgt } from '../overlays/popovers.js';
@@ -934,11 +938,17 @@ A.clearSel = () => {
   S.ui.sel.clear();
   render();
 };
-const selectedListIds = () =>
-  displayedSelection(
-    S.ui.sel,
-    $$('[data-task-row]').map(row => row.dataset.taskRow),
-  );
+function selectedListIds() {
+  const view = {
+    tasks: tasksView,
+    project: projectListView,
+    mytasks: () => (S.ui.myView === 'calendar' ? null : myTasksView()),
+    cycles: cyclesView,
+  }[S.ui.route]?.();
+  if (!view?.groups) return [];
+  const { ids } = listDisplay(view.groups, view.key, S.ui.collapsedGroups);
+  return displayedSelection(S.ui.sel, ids);
+}
 A.bulkSet = el => {
   const f = el.dataset.f;
   const v = el.dataset.v || null;

@@ -6,7 +6,7 @@ import { applyView, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { calendarHtml } from '../views/calendar.js';
 
-export function pageMyTasks() {
+export function myTasksView() {
   const key = 'mytasks';
   const v = viewOf(key);
   const mine = applyView(
@@ -38,6 +38,11 @@ export function pageMyTasks() {
       collapsed: true,
     },
   ];
+  return { key, mine, groups };
+}
+
+export function pageMyTasks() {
+  const { key, mine, groups } = myTasksView();
   const mode = S.ui.myView;
   return `<div class="page flush">
     <div class="ph"><div><h1>My Tasks</h1><p>${groups[1].tasks.length} due today · ${groups[0].tasks.length} overdue · ${groups[2].tasks.length} upcoming</p></div>
