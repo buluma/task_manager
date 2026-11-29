@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
+import { scaleOf } from '../src/core/priorities.js';
 import { repoName } from '../src/core/projects.js';
 
 export const READY_LABEL = 'agent-ready';
@@ -89,5 +90,10 @@ export async function queueTasks(data, config, notify) {
     // The persisted Inbox item deduplicates by stable task ID, even if a response is lost or the task changes keys.
     await notify({ task: task.key, type: 'needs', text: 'Agent pickup needs attention', snippet, dedupeKey: 'runner-eligibility' });
   }
-  return queue;
+  // The runner has one slot, so the order decides what waits: highest priority weight from the workspace's own scale
+  // (a level missing from it counts as 0), then the earliest due date (none last), then the oldest task.
+  const weights = new Map(scaleOf(data).map(level => [level.id, level.w]));
+  const weight = task => weights.get(task.priority) ?? 0;
+  const due = task => task.due || '9999-12-31';
+  return queue.sort((a, b) => weight(b) - weight(a) || due(a).localeCompare(due(b)) || (a.created ?? 0) - (b.created ?? 0));
 }
