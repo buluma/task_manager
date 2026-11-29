@@ -6,6 +6,7 @@ import { runClaimStages, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
 import { createPublishRouter, publishRepos } from './publish.js';
 import { createClaude, createReviewStages } from './review.js';
+import { readRoutes } from './routing.js';
 import { runnerStatus } from './status.js';
 
 const help = `Usage: node runner/index.js [status]
@@ -46,6 +47,7 @@ async function main() {
   if (configured.some(Boolean) && !configured.every(Boolean))
     throw new Error('Set the CLIProxyAPI key, Claude model, Codex model and native Codex path together');
   const claude = apiKey ? createClaude({ apiKey, model: claudeModel }) : null;
+  const routes = claude ? await readRoutes() : null;
   // Only the publisher needs this credential. Keep it out of subprocess environments.
   delete process.env.GR8R_RUNNER_GITHUB_TOKEN;
   const repos = publishRepos(publishRepo, config);
@@ -91,6 +93,7 @@ async function main() {
           apiKey,
           codexModel,
           codexBin,
+          routes,
           routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
         })
       : {};

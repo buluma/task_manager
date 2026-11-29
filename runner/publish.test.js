@@ -222,9 +222,37 @@ test("the PR body works without a brief and stays within GitHub's body limit", a
       brief: { ...claim.brief, scope: huge.repeat(5), files: Array(24).fill('f'.repeat(240)) },
       implementation: { report: { summary: huge.repeat(10), commands: Array(50).fill({ command: huge, result: huge }), openQuestions: [huge] } },
       review: { ...claim.review, notes: huge.repeat(10) },
+      models: {
+        mode: 'shadow',
+        route: 'complex',
+        reason: 'x'.repeat(500),
+        review: 'claude-opus-5-5',
+        implementation: 'gpt-6.2-sol',
+        proposed: { review: 'claude-opus-5-5', implementation: 'gpt-6.2-sol' },
+      },
     },
   });
   assert.ok(long.length < 65_536, String(long.length));
+});
+
+test('the PR body records the routing decision and models, quoted like other model text', async t => {
+  const { claim, task } = await fixture(t);
+  const args = { task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1' };
+  assert.doesNotMatch(prBody({ ...args, claim }), /## Models/);
+  const models = {
+    mode: 'shadow',
+    route: 'routine',
+    reason: 'Fixes GR8R-1 in one file',
+    review: 'claude-opus-5-5',
+    implementation: 'gpt-6.2-sol',
+    proposed: { review: 'claude-sonnet-5-5', implementation: 'gpt-6.1-terra' },
+  };
+  const body = prBody({ ...args, claim: { ...claim, models } });
+  const section = body.split('## Models\n\n')[1].replaceAll('\u200b', '');
+  assert.match(section, /^```\nRouting: shadow\nRoute: routine \(Fixes GR8R-1 in one file\)\nReview: claude-opus-5-5\nImplementation: gpt-6\.2-sol\n/);
+  assert.match(section, /Routing on would use: review claude-sonnet-5-5, implementation gpt-6\.1-terra\n```/);
+  assert.match(body, /Fixes\u200b GR8R-1/);
+  assert.equal(body.split('\n').at(-1), 'Gr8r run: run-1');
 });
 
 test('unapproved, moved or mismatched claims fail before Git or GitHub runs', async t => {

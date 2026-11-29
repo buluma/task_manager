@@ -27,6 +27,14 @@ test('config must be private and contain complete project entries', async t => {
     await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, toolchain: { ...toolchain, postInstall } } }));
     await assert.rejects(readConfig(file), /postInstall/);
   }
+  for (const routing of ['off', 'shadow', 'on']) {
+    await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, routing } }));
+    assert.equal((await readConfig(file)).OPS.routing, routing);
+  }
+  for (const routing of ['', 'ON', true, null]) {
+    await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, routing } }));
+    await assert.rejects(readConfig(file), /Invalid runner routing for OPS/);
+  }
   await writeFile(file, JSON.stringify(config));
   await chmod(file, 0o640);
   await assert.rejects(readConfig(file), /group or world/);

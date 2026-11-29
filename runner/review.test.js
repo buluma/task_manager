@@ -13,48 +13,162 @@ const route = { projectId: 'p1', repo: 'owner/repo', config: { repo: 'owner/repo
 const brief = { verdict: 'proceed', scope: 'Update the greeting', files: ['hello.txt'], failingTest: 'Assert the greeting', done: 'Assertion passes' };
 const commit = 'a'.repeat(40);
 const base = 'b'.repeat(40);
+const routes = {
+  routine: { review: 'claude-sonnet-5-5', implementation: 'gpt-6.1-terra' },
+  complex: { review: 'claude-opus-5-5', implementation: 'gpt-6.2-sol' },
+};
 
-async function runner(t, { inputTask = task, reply = brief, verdicts = [], passed = true, collectError, implementError, runnerFailure = false } = {}) {
+async function runner(
+  t,
+  { inputTask = task, reply = brief, verdicts = [], passed = true, collectError, implementError, runnerFailure = false, routing, mapping = routes } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
   t.after(() => rm(dir, { recursive: true }));
   const calls = [];
   const notices = [];
   const runnerNotices = [];
-  const stages = createReviewStages({
-    dir,
-    routeFor: () => route,
-    claude: {
-      brief: async () => (typeof reply === 'function' ? reply() : reply),
-      review: async evidence => {
-        calls.push(['review', evidence]);
-        const verdict = verdicts.shift();
-        if (verdict instanceof Error) throw verdict;
-        return verdict;
+  const logs = [];
+  // Tests change these between ticks to stand in for a config change or a restart with a different mapping.
+  const live = { route: routing ? { ...route, config: { ...route.config, routing } } : route, mapping };
+  const stages = () =>
+    createReviewStages({
+      dir,
+      routeFor: () => live.route,
+      codexModel: 'gpt-configured',
+      routes: live.mapping,
+      log: line => logs.push(line),
+      claude: {
+        model: 'claude-configured',
+        brief: async () => (typeof reply === 'function' ? reply() : reply),
+        review: async (evidence, model) => {
+          calls.push(['review', evidence, model]);
+          const verdict = verdicts.shift();
+          if (verdict instanceof Error) throw verdict;
+          return verdict;
+        },
       },
-    },
-    implement: async input => {
-      calls.push(['codex', input]);
-      if (implementError) throw implementError;
-      await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.startCommit || base });
-      return { commit, baseCommit: input.startCommit || base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
-    },
-    collect: async input => {
-      calls.push(['test', input]);
-      if (collectError) throw collectError;
-      return { commit: input.commit, diff: 'fixture diff', tests: { passed, output: 'fixture test output' } };
-    },
-  });
+      implement: async input => {
+        calls.push(['codex', input]);
+        if (implementError) throw implementError;
+        await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.startCommit || base });
+        return { commit, baseCommit: input.startCommit || base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
+      },
+      collect: async input => {
+        calls.push(['test', input]);
+        if (collectError) throw collectError;
+        return { commit: input.commit, diff: 'fixture diff', tests: { passed, output: 'fixture test output' } };
+      },
+    });
+  // Each tick builds fresh stages, as the runner does, so nothing but the saved claim carries over.
   const tick = () =>
     runClaimTick(join(dir, 'claims.json'), {
       tasks: [inputTask],
       queue: async () => [inputTask],
       prepare: async () => {},
-      stages,
+      stages: stages(),
       notify: notice => (runnerFailure ? runnerNotices.push(notice) : assert.fail('Review escalation must be attributed to Claude')),
       notifyReview: notice => notices.push(notice),
     });
-  return { tick, calls, notices, runnerNotices };
+  return { tick, calls, notices, runnerNotices, logs, live };
 }
+
+const models = calls => ({
+  implementation: calls.filter(([kind]) => kind === 'codex').map(([, input]) => input.model),
+  review: calls.filter(([kind]) => kind === 'review').map(([, , model]) => model),
+});
+
+test('routing on gives a routine task the routine models for implementation and review', async t => {
+  const { tick, calls, logs } = await runner(t, {
+    routing: 'on',
+    reply: { ...brief, route: 'routine', reason: 'One file with a direct assertion' },
+    verdicts: [{ verdict: 'approve', notes: 'Exact match' }],
+  });
+  const briefed = await tick();
+  assert.deepEqual(briefed.models, { mode: 'on', route: 'routine', reason: 'One file with a direct assertion', ...routes.routine });
+  assert.equal(briefed.brief.route, undefined);
+  await tick();
+  await tick();
+  assert.equal((await tick()).phase, 'approved');
+  assert.deepEqual(models(calls), { implementation: ['gpt-6.1-terra'], review: ['claude-sonnet-5-5'] });
+  assert.deepEqual(logs, ['GR-1: routing on, route routine (One file with a direct assertion); using review claude-sonnet-5-5, implementation gpt-6.1-terra']);
+});
+
+test('routing on gives a complex task the complex models', async t => {
+  const { tick, calls } = await runner(t, {
+    routing: 'on',
+    reply: { ...brief, route: 'complex', reason: 'Changes how state is persisted' },
+    verdicts: [{ verdict: 'approve', notes: 'Exact match' }],
+  });
+  await tick();
+  await tick();
+  await tick();
+  assert.equal((await tick()).phase, 'approved');
+  assert.deepEqual(models(calls), { implementation: ['gpt-6.2-sol'], review: ['claude-opus-5-5'] });
+});
+
+test('shadow routing keeps the configured pair and logs the models routing would use', async t => {
+  const { tick, calls, logs } = await runner(t, {
+    routing: 'shadow',
+    reply: { ...brief, route: 'routine', reason: 'One file\nwith a direct assertion' },
+    verdicts: [{ verdict: 'approve', notes: 'Exact match' }],
+  });
+  assert.deepEqual((await tick()).models.proposed, routes.routine);
+  await tick();
+  await tick();
+  assert.equal((await tick()).phase, 'approved');
+  assert.deepEqual(models(calls), { implementation: ['gpt-configured'], review: ['claude-configured'] });
+  assert.deepEqual(logs, [
+    'GR-1: routing shadow, route routine (One file with a direct assertion); using review claude-configured, implementation gpt-configured; routing on would use review claude-sonnet-5-5, implementation gpt-6.1-terra',
+  ]);
+});
+
+test('with routing off or unset the configured pair is used and a missing route is accepted', async t => {
+  for (const routing of [undefined, 'off']) {
+    const { tick, calls, logs } = await runner(t, { routing, verdicts: [{ verdict: 'approve', notes: 'Exact match' }] });
+    assert.deepEqual((await tick()).models, { mode: 'off', review: 'claude-configured', implementation: 'gpt-configured' });
+    await tick();
+    await tick();
+    assert.equal((await tick()).phase, 'approved');
+    assert.deepEqual(models(calls), { implementation: ['gpt-configured'], review: ['claude-configured'] });
+    assert.deepEqual(logs, ['GR-1: routing off, no route; using review claude-configured, implementation gpt-configured']);
+  }
+});
+
+test('with routing enabled a brief without a usable route escalates before Codex runs', async t => {
+  for (const reply of [brief, { ...brief, route: 'urgent', reason: 'Soon' }, { ...brief, route: 'routine', reason: ' ' }]) {
+    const { tick, calls, notices } = await runner(t, { routing: 'shadow', reply });
+    assert.equal((await tick()).phase, 'failed');
+    assert.deepEqual(calls, []);
+    assert.match(notices[0].snippet, /no usable route/);
+  }
+});
+
+test('an unclear task still escalates as Needs you with routing on', async t => {
+  const { tick, calls, notices } = await runner(t, { routing: 'on', reply: { verdict: 'escalate', notes: 'Which greeting is expected?' } });
+  assert.equal((await tick()).phase, 'failed');
+  assert.deepEqual(calls, []);
+  assert.match(notices[0].snippet, /Which greeting/);
+});
+
+test('the saved models survive a revision and a later change to the mode or mapping', async t => {
+  const { tick, calls, live } = await runner(t, {
+    routing: 'on',
+    reply: { ...brief, route: 'routine', reason: 'One file' },
+    verdicts: [
+      { verdict: 'request changes', notes: 'Preserve the newline' },
+      { verdict: 'approve', notes: 'Exact match' },
+    ],
+  });
+  assert.equal((await tick()).phase, 'briefed');
+  live.mapping = { ...routes, routine: routes.complex };
+  live.route = { ...route, config: { ...route.config, routing: 'off' } };
+  assert.equal((await tick()).phase, 'implementing');
+  assert.equal((await tick()).reviewRound, 1);
+  await tick();
+  await tick();
+  assert.equal((await tick()).phase, 'approved');
+  assert.deepEqual(models(calls), { implementation: ['gpt-6.1-terra', 'gpt-6.1-terra'], review: ['claude-sonnet-5-5', 'claude-sonnet-5-5'] });
+});
 
 test('an unclear task escalates once and never calls Codex', async t => {
   const { tick, calls, notices } = await runner(t, { reply: { verdict: 'escalate', notes: 'Specify the expected greeting' } });
@@ -160,6 +274,24 @@ test('Claude requests use a tool-free Messages call and parse structured decisio
     },
   });
   assert.deepEqual(await claude.brief(task), brief);
+});
+
+test('a review call uses the saved model, and briefing and unsaved claims use the configured one', async () => {
+  const sent = [];
+  const claude = createClaude({
+    model: 'claude-fixture',
+    apiKey: 'fixture-key',
+    async fetchUpstream(_url, options) {
+      sent.push(JSON.parse(options.body).model);
+      return Response.json({ content: [{ type: 'text', text: '{"verdict":"approve","notes":"ok"}' }] });
+    },
+  });
+  await claude.brief(task);
+  await claude.review({}, 'claude-sonnet-5-5');
+  await claude.review({});
+  assert.deepEqual(sent, ['claude-fixture', 'claude-sonnet-5-5', 'claude-fixture']);
+  await assert.rejects(claude.review({}, 'gpt-6.2-sol'), /valid Claude model/);
+  assert.equal(sent.length, 3);
 });
 
 test('a reply cut off at the token limit is an error to retry, not a missing verdict', async () => {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { validModels } from './routing.js';
 
 const PHASES = ['claimed', 'briefed', 'implementing', 'reviewing', 'approved', 'published', 'done'];
 const nextPhase = phase => PHASES[PHASES.indexOf(phase) + 1];
@@ -21,7 +22,8 @@ function validClaim(claim) {
     (claim.worktree === null || typeof claim.worktree === 'string') &&
     (claim.pid === null || (Number.isSafeInteger(claim.pid) && claim.pid > 0)) &&
     (claim.workerIdentity == null || typeof claim.workerIdentity === 'string') &&
-    (claim.pending === null || (!final(claim) && claim.pending === nextPhase(claim.phase)))
+    (claim.pending === null || (!final(claim) && claim.pending === nextPhase(claim.phase))) &&
+    (claim.models === undefined || validModels(claim.models))
   );
 }
 
