@@ -33,3 +33,27 @@ test('handles rich editor blocks and decodes text and URLs once', () => {
   const html = '<DIV>First&nbsp;line<br />Second &#x1f44b;</DIV>' + '<p><a title="1 > 0" href="https://example.com/?q=1&amp;x=2">Link</a> &amp;lt;</p>';
   assert.equal(descriptionToText(html), 'First\u00a0line\nSecond 👋\n\nLink (https://example.com/?q=1&x=2) &lt;');
 });
+
+test('keeps image alt text and uploaded paths', () => {
+  const html = '<p><a href="/files/a.png"><img src="/files/a.png" alt="Diagram &amp; notes"></a></p><p><img src="/files/b.png"></p>';
+  assert.equal(descriptionToText(html), 'Diagram & notes (/files/a.png)\n\n/files/b.png');
+});
+
+test('numbers ordered lists and honors their start attribute', () => {
+  const html = '<ol><li>One</li><li>Two</li></ol><ol start="0"><li>Zero</li><li>One</li></ol>';
+  assert.equal(descriptionToText(html), '1. One\n2. Two\n\n0. Zero\n1. One');
+});
+
+test('indents nested ordered and unordered lists and resumes the parent numbering', () => {
+  const html = '<ol><li>A<ul><li>B<ol start="4"><li>C</li></ol></li></ul></li><li>D</li></ol>';
+  assert.equal(descriptionToText(html), '1. A\n  - B\n    4. C\n2. D');
+  assert.equal(descriptionToText('<ul><li>A<ul><li>B</li></ul></li></ul>'), '- A\n  - B');
+  const withCode = '<ol><li>A<ul><li>B<pre><code>  x</code></pre></li><li>C</li></ul></li><li>D</li></ol>';
+  assert.equal(descriptionToText(withCode), '1. A\n  - B\n\n```\n  x\n```\n\n  - C\n2. D');
+});
+
+test('labels code fences without changing code whitespace', () => {
+  const code = '  const x = 1;  \r\n\r\n\tconst fence = "```";\n';
+  const html = `<pre><code class="highlight language-js">${code}</code></pre>`;
+  assert.equal(descriptionToText(html), `\`\`\`\`js\n${code}\n\`\`\`\``);
+});
