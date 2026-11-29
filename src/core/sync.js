@@ -4,6 +4,7 @@ import { read, readPrefix, remove, replace, write } from './persist.js';
 
 const URL_STATE = '/api/state';
 const RETRY_MS = 5000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const POLL_MS = 5000;
 const MAX_MERGES = 3;
 /* The whole state runs to megabytes, so reading or saving it over a slow tailnet link takes far longer than the revision check. */
@@ -25,6 +26,7 @@ let restored = false;
 let available = false;
 let halted = false;
 let retry = null;
+let waitingToRetry = false;
 let edits = 0;
 let polling = false;
 
@@ -171,10 +173,36 @@ function withClosedTotals(state, totals) {
   return { ...state, data };
 }
 
+function retryDelay(response) {
+  const header = response.headers?.get('Retry-After')?.trim();
+  if (!header) return RETRY_MS;
+  if (/^\d+$/.test(header)) {
+    const delay = Number(header) * 1000;
+    return Number.isSafeInteger(delay) ? delay : RETRY_MS;
+  }
+  // Date.parse also accepts values such as "1.5". Require an HTTP-date shape first.
+  const httpDate = /^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT)$/;
+  const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
+  const utcDate = asctime.test(header) ? header + ' GMT' : header;
+  const date = httpDate.test(header) || utcDate !== header ? Date.parse(utcDate) : NaN;
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : RETRY_MS;
+}
+
+function scheduleRetry(delay) {
+  available = false;
+  const wait = Math.min(delay, MAX_TIMER_MS);
+  retry = setTimeout(() => {
+    if (delay > wait) return scheduleRetry(delay - wait);
+    waitingToRetry = false;
+    return push();
+  }, wait);
+  retry?.unref?.();
+}
+
 /* Other writers lose no unrelated fields: each snapshot is merged against its own baseline. */
 export async function push(state) {
   if (state !== undefined) stage(state);
-  if (halted || busy) return;
+  if (halted || busy || waitingToRetry) return;
   clearTimeout(retry);
   busy = true;
   let attempted = false;
@@ -215,6 +243,11 @@ export async function push(state) {
         merged = true;
         continue;
       }
+      if (r.status === 408 || r.status === 429) {
+        waitingToRetry = true;
+        scheduleRetry(retryDelay(r));
+        return true;
+      }
       if (r.status >= 400 && r.status < 500) {
         halted = true;
         const body = await r.json().catch(() => null);
@@ -251,9 +284,7 @@ export async function push(state) {
       await remove(keys.filter(key => key !== SYNC_KEY));
     }
   } catch {
-    available = false;
-    retry = setTimeout(() => push(), RETRY_MS);
-    retry?.unref?.();
+    scheduleRetry(RETRY_MS);
     return attempted;
   } finally {
     busy = false;

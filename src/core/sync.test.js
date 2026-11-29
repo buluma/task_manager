@@ -231,6 +231,48 @@ for (const [name, fail] of [
   });
 }
 
+for (const [status, retryAfter, delay] of [
+  [408, null, 5000],
+  [429, '2', 2000],
+  [429, 'Wed, 21 Oct 2026 07:28:00 GMT', 12000],
+  [429, '1.5', 5000],
+]) {
+  test(`HTTP ${status} with Retry-After ${retryAfter} retries the queued save`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    globalThis.localStorage = memoryStorage();
+    t.after(() => delete globalThis.localStorage);
+    t.mock.method(Date, 'now', () => Date.parse('Wed, 21 Oct 2026 07:27:48 GMT'));
+    const sync = await fresh();
+    const mine = ws();
+    const rejected = t.mock.fn();
+    window.addEventListener('gr8r:rejected', rejected);
+    t.after(() => window.removeEventListener('gr8r:rejected', rejected));
+    const fetchState = t.mock.method(globalThis, 'fetch', async () => Response.json({ rev: 1 }));
+    fetchState.mock.mockImplementationOnce(
+      async () =>
+        new Response(null, {
+          status,
+          headers: retryAfter === null ? {} : { 'Retry-After': retryAfter },
+        }),
+    );
+
+    await sync.push(mine);
+    assert.equal(sync.hasPending(), true);
+    assert.equal(localStorage.length, 1);
+    assert.equal(rejected.mock.callCount(), 0);
+    t.mock.timers.tick(delay - 1);
+    await sync.push(); // Polling or another save must not send the queue early.
+    assert.equal(fetchState.mock.callCount(), 1);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.equal(fetchState.mock.callCount(), 2);
+    assert.deepEqual(JSON.parse(fetchState.mock.calls[1].arguments[1].body).state, mine);
+    assert.equal(sync.hasPending(), false);
+    assert.equal(localStorage.length, 1);
+    assert.equal(localStorage.key(0), sync.SYNC_KEY);
+  });
+}
+
 test('offline edits survive a reload and merge with server changes using the saved baseline', async () => {
   globalThis.localStorage = memoryStorage();
   const originalFetch = globalThis.fetch;
