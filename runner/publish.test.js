@@ -309,7 +309,7 @@ test("the PR body works without a brief and stays within GitHub's body limit", a
 test('the PR body records the routing decision and models, quoted like other model text', async t => {
   const { claim, task } = await fixture(t);
   const args = { task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1' };
-  assert.doesNotMatch(prBody({ ...args, claim }), /## Models/);
+  assert.doesNotMatch(prBody({ ...args, claim }), /<summary>Models<\/summary>/);
   const models = {
     mode: 'shadow',
     route: 'routine',
@@ -319,10 +319,90 @@ test('the PR body records the routing decision and models, quoted like other mod
     proposed: { review: 'claude-sonnet-5-5', implementation: 'gpt-6.1-terra' },
   };
   const body = prBody({ ...args, claim: { ...claim, models } });
-  const section = body.split('## Models\n\n')[1].replaceAll('\u200b', '');
+  const section = body.split('<details>\n<summary>Models</summary>\n\n')[1].replaceAll('\u200b', '');
   assert.match(section, /^```\nRouting: shadow\nRoute: routine \(Fixes GR8R-1 in one file\)\nReview: claude-opus-5-5\nImplementation: gpt-6\.2-sol\n/);
   assert.match(section, /Routing on would use: review claude-sonnet-5-5, implementation gpt-6\.1-terra\n```/);
   assert.match(body, /Fixes\u200b GR8R-1/);
+  assert.equal(body.split('\n').at(-1), 'Gr8r run: run-1');
+});
+
+const fencedLines = body =>
+  body
+    .split(/^```$/m)
+    .filter((_, i) => i % 2 === 1)
+    .flatMap(block => block.split('\n'));
+
+test('model text in the PR body wraps at 100 columns and keeps every word', async t => {
+  const { claim, task } = await fixture(t);
+  const sentence = 'The live status check compares the workspace state, lock and runner environment while the tick may replace the claim.';
+  const notes = Array(30).fill(sentence).join(' ');
+  const path = 'runner/' + 'deep/'.repeat(40) + 'file.js';
+  const body = prBody({
+    task,
+    commit: 'c'.repeat(40),
+    test: 'bun test',
+    marker: 'Gr8r run: run-1',
+    claim: { ...claim, review: { ...claim.review, notes: `${notes}\n${path}\n    indented  code\n${'    '.repeat(10)}${'word '.repeat(20)}` } },
+  });
+  const lines = fencedLines(body);
+  assert.ok(lines.length > 0);
+  for (const line of lines) assert.ok(line.length <= 100, `${line.length}: ${line}`);
+  const review = body.split('## Review (Claude)')[1];
+  // Every word survives, including a paragraph that used to be cut at 1,000 characters.
+  assert.equal(review.replace(/\n/g, ' ').match(/compares the workspace state/g).length, 30);
+  assert.ok(review.replace(/\n/g, '').includes(path), 'a word longer than a line is split, not dropped');
+  assert.ok(review.includes('\n    indented  code\n'), 'a short line keeps its indentation and spacing');
+  assert.ok(review.includes(`\n${'    '.repeat(10)}word word`), 'a long indented line keeps its indentation on its first row');
+});
+
+test('splitting a long word never separates a surrogate pair', async t => {
+  const { claim, task } = await fixture(t);
+  const notes = 'x'.repeat(99) + '\u{1F600}'.repeat(3);
+  const body = prBody({ task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1', claim: { ...claim, review: { ...claim.review, notes } } });
+  assert.ok(body.isWellFormed());
+  assert.ok(body.includes('x'.repeat(99) + '\n' + '\u{1F600}'.repeat(3)));
+});
+
+test('a wrapped line that would open a code fence is quoted', async t => {
+  const { claim, task } = await fixture(t);
+  const fence = String.fromCharCode(96).repeat(3);
+  const notes = 'x '.repeat(49) + fence + 'js then more words';
+  const body = prBody({ task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1', claim: { ...claim, review: { ...claim.review, notes } } });
+  const review = body.split('## Review (Claude)')[1];
+  assert.match(review, new RegExp(`^> ${fence}js then more words$`, 'm'));
+  assert.equal(body.match(/^```$/gm).length % 2, 0, 'model text cannot close or open a fence');
+});
+
+test("Codex's commands and the models are folded, and the summary, questions and review stay open", async t => {
+  const { claim, task } = await fixture(t);
+  const report = {
+    summary: 'Changed the greeting',
+    commands: [
+      { command: 'bun test', result: 'Passed' },
+      { command: 'bun run lint', result: 'Clean' },
+    ],
+    openQuestions: ['Keep the old name?'],
+  };
+  const models = { mode: 'on', route: 'routine', reason: 'One file', review: 'claude-sonnet-5-5', implementation: 'gpt-6.1-terra' };
+  const body = prBody({
+    task,
+    commit: 'c'.repeat(40),
+    test: 'bun test',
+    marker: 'Gr8r run: run-1',
+    claim: { ...claim, implementation: { ...claim.implementation, report }, models },
+  });
+  const folded = [...body.matchAll(/<details>\n<summary>([^<]*)<\/summary>\n\n```\n([\s\S]*?)\n```\n\n<\/details>/g)].map(([, summary, text]) => [
+    summary,
+    text,
+  ]);
+  assert.deepEqual(
+    folded.map(([summary]) => summary),
+    ['Commands and results (2)', 'Models'],
+  );
+  assert.equal(folded[0][1], 'bun test\nPassed\n\nbun run lint\nClean');
+  const open = body.replace(/<details>[\s\S]*?<\/details>/g, '');
+  for (const part of ['Changed the greeting', 'Open questions\nKeep the old name?', 'Looks good.', 'Test command: bun test'])
+    assert.ok(open.includes(part), part);
   assert.equal(body.split('\n').at(-1), 'Gr8r run: run-1');
 });
 
