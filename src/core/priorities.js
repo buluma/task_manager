@@ -15,6 +15,7 @@ const SLUG = /^[a-z][a-z0-9-]{0,23}$/;
 export const MAX_WEIGHT = 99;
 
 export const scaleOf = data => (data.priorities?.length ? data.priorities : DEFAULT_PRIOS);
+export const defaultPriority = (data, preferred) => (scaleOf(data).some(p => p.id === preferred) ? preferred : 'none');
 
 const validWeight = w => Number.isInteger(w) && w >= 1 && w <= MAX_WEIGHT;
 /* Copies the effective scale into the state so it can be edited. */
