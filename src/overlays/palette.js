@@ -85,8 +85,7 @@ export function paletteItems() {
         icon: 'history',
         name: s,
         run: () => {
-          pl.q = s;
-          pl.hl = 0;
+          S.ui.palette = { q: s, mode: 'search', scope: sc, hl: 0 };
           render();
         },
       })),
