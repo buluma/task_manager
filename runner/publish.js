@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { linkTo } from '../src/core/links.js';
+import { RUN_CONFIGURATION_CHANGED, scopedRepositoryConfig } from './context.js';
 import { cleanupWorktree, commitHash, mirrorPath } from './implementation.js';
 
 const exec = promisify(execFile);
@@ -137,6 +138,9 @@ export function createPublishStages({ dir, repo, token, appUrl, routeFor, api, f
     )
       return { runnerFailure: 'Publishing needs a matching approval, passing tests and unchanged routing to the configured GitHub repository.' };
 
+    const config = scopedRepositoryConfig(route.config, claim.context?.repository);
+    if (!config) return { escalate: RUN_CONFIGURATION_CHANGED };
+
     const path = `/api/tasks/${encodeURIComponent(task.key)}`;
     const canAttach = current =>
       current.id === task.id && !current.archived && current.project === route.projectId && ['progress', 'review'].includes(current.status);
@@ -151,7 +155,7 @@ export function createPublishStages({ dir, repo, token, appUrl, routeFor, api, f
 
     // The stable run suffix lets a retry find the branch even if the task title has changed.
     const branch = `fix/${task.key}-runner-${claim.runId}`;
-    const base = route.config.base;
+    const { base, test } = config;
     const marker = `Gr8r run: ${claim.runId}`;
     const url = pulls + '?' + new URLSearchParams({ state: 'all', head: `${owner}:${branch}`, per_page: '2' });
     const existing = await github(url);
@@ -184,7 +188,7 @@ export function createPublishStages({ dir, repo, token, appUrl, routeFor, api, f
         title: `${task.key} ${task.title.replace(/\s+/g, ' ').trim()}`.slice(0, 220),
         head: branch,
         base,
-        body: prBody({ task, claim, commit, test: route.config.test, marker, app }),
+        body: prBody({ task, claim, commit, test, marker, app }),
       });
     }
     if (

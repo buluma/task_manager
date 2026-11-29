@@ -4,6 +4,24 @@ const MARKER = 'Runner context:';
 const ENTRY_POINT =
   /^(?:README(?:\.[^/]+)?|AGENTS\.md|CLAUDE\.md|package\.json|bun\.lockb?|pyproject\.toml|pytest\.ini|go\.mod|Cargo\.toml|Gemfile|Makefile|(?:vite|vitest|jest|playwright)\.config\.[^/]+)$/i;
 
+const TOOLCHAIN_FIELDS = ['node', 'bun', 'cache', 'postInstall'];
+
+export const RUN_CONFIGURATION_CHANGED =
+  'The project, repository or runner configuration changed during this run. Confirm routing, base, test and toolchain before returning the task to Todo.';
+
+export function scopedRepositoryConfig(config, repository) {
+  if (!repository) return config;
+  const { base, test, toolchain } = repository;
+  if (
+    config.base !== base ||
+    config.test !== test ||
+    Boolean(config.toolchain) !== Boolean(toolchain) ||
+    TOOLCHAIN_FIELDS.some(field => config.toolchain?.[field] !== toolchain?.[field])
+  )
+    return;
+  return { ...config, base, test, toolchain };
+}
+
 export async function captureContext(dir, task, route, workspace, inspectBase) {
   const { config } = route;
   // The command is also used verbatim by the independent verifier. Reject oversized configuration instead of shortening it.
@@ -61,6 +79,9 @@ export async function captureContext(dir, task, route, workspace, inspectBase) {
       base: config.base,
       baseCommit,
       test: config.test,
+      toolchain: config.toolchain
+        ? Object.fromEntries(TOOLCHAIN_FIELDS.filter(field => config.toolchain[field] !== undefined).map(field => [field, config.toolchain[field]]))
+        : null,
       paths: entries([...explicit, ...entryPoints, ...remaining], 48, 'tracked paths', path => path),
     },
     omitted: [...omitted],

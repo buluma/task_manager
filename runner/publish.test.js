@@ -10,6 +10,7 @@ import { createApp } from '../server/app.js';
 import { prKeysIn } from '../server/github.js';
 import { runClaimTick, writeClaims } from './claims.js';
 import { appPage, createPublishRouter, createPublishStages, prBody, publishRepos } from './publish.js';
+import { createReviewStages } from './review.js';
 
 const git = promisify(execFile);
 
@@ -205,6 +206,76 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
 test('publishes an approved commit once, retries attachment, and moves a real Gr8r task to Review', t => publishScenario(t));
 
 test('a commit Codex left behind after Runner stopped it is published with a note from Runner', t => publishScenario(t, { stoppedAfterReport: true }));
+
+for (const changedBase of [null, 'release']) {
+  test(changedBase ? 'a base change after approval escalates without opening a PR' : 'an unchanged run publishes using the saved base and test', async t => {
+    const { dir, config, routing, claim: approved, task } = await fixture(t);
+    const routeFor = () => ({ ...routing, config });
+    const candidate = approved.implementation.commit;
+    const review = createReviewStages({
+      dir,
+      routeFor,
+      log: () => {},
+      inspectBase: async () => ({ baseCommit: approved.originalBase, paths: [] }),
+      claude: {
+        model: 'claude-configured',
+        brief: async () => approved.brief,
+        review: async () => ({ verdict: 'approve', notes: 'Verified' }),
+      },
+      codexModel: 'gpt-configured',
+      implement: async () => ({ ...approved.implementation, worktree: join(dir, 'worktree'), baseCommit: approved.originalBase }),
+      collect: async () => ({ commit: candidate, diff: 'fixture', tests: approved.review.tests }),
+    });
+    const posts = [];
+    const publish = createPublishStages({
+      dir,
+      repo: routing.repo,
+      token: 'fixture',
+      routeFor,
+      api: async (_path, body, method) => {
+        if (method === 'PATCH') task.status = body.status;
+        return { task, comments: [] };
+      },
+      execGit: async (_mirror, args) => (args[0] === 'rev-parse' ? candidate : ''),
+      fetchGitHub: async (_url, options) => {
+        if (options.method === 'GET') return Response.json([]);
+        const request = JSON.parse(options.body);
+        posts.push(request);
+        return Response.json({
+          number: 1,
+          html_url: 'https://github.com/owner/project/pull/1',
+          state: 'open',
+          body: request.body,
+          head: { sha: candidate, ref: request.head, repo: { full_name: routing.repo } },
+          base: { ref: request.base, repo: { full_name: routing.repo } },
+        });
+      },
+    });
+    const notices = [];
+    const tick = () =>
+      runClaimTick(join(dir, 'claims.json'), {
+        tasks: [task],
+        queue: async () => [task],
+        prepare: async () => {},
+        stages: { ...review, ...publish },
+        notify: notice => notices.push(notice),
+      });
+    for (const phase of ['briefed', 'implementing', 'reviewing', 'approved']) assert.equal((await tick()).phase, phase);
+    if (changedBase) config.base = changedBase;
+    const claim = await tick();
+    if (changedBase) {
+      assert.deepEqual(posts, []);
+      assert.equal(claim.phase, 'failed');
+      assert.match(claim.failure, /configuration changed/);
+      assert.equal(notices.length, 1);
+    } else {
+      assert.equal(claim.phase, 'published');
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].base, claim.context.repository.base);
+      assert.ok(posts[0].body.includes(`Test command: ${claim.context.repository.test}\n`));
+    }
+  });
+}
 
 test("the PR body works without a brief and stays within GitHub's body limit", async t => {
   const { claim, task } = await fixture(t);
