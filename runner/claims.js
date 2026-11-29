@@ -3,12 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { MAX_SNIPPET } from '../server/notifications.js';
 import { validModels } from './routing.js';
 
 const PHASES = ['claimed', 'briefed', 'implementing', 'reviewing', 'approved', 'published', 'done'];
 const nextPhase = phase => PHASES[PHASES.indexOf(phase) + 1];
 const final = claim => claim.phase === 'done' || claim.phase === 'failed' || claim.phase === 'handoff';
 export const activeClaim = claims => Object.entries(claims).find(([, claim]) => !final(claim));
+
+function escalationSnippet(notes, runId) {
+  const suffix = `… See run ${runId} in claims.json.`;
+  const limit = MAX_SNIPPET - suffix.length;
+  const text = notes.trim().toWellFormed();
+  if (text.length <= limit) return text + suffix;
+  // Drop the incomplete word, including any partial surrogate pair at the end of the slice.
+  const excerpt = text.slice(0, limit);
+  const boundary = /\s/u.test(text[limit]) ? limit : excerpt.search(/\s\S*$/u);
+  return (boundary < 0 ? '' : excerpt.slice(0, boundary).trimEnd()) + suffix;
+}
 
 function implementationFailureMessage(error) {
   const message = String(error?.message ?? error) || 'Implementation failed.';
@@ -142,7 +154,10 @@ export async function linuxWorkerIdentity(pid) {
 
 // The persisted phase is the last completed stage. A pending stage may already have started even when its
 // PID is missing, so only its recovery handler may advance it. An absent result means evidence is missing.
-export async function runClaimTick(file, { tasks = [], queue, prepare, stages = {}, notify, notifyReview = notify, identifyWorker = linuxWorkerIdentity }) {
+export async function runClaimTick(
+  file,
+  { tasks = [], queue, prepare, stages = {}, notify, notifyReview = notify, commentReview, identifyWorker = linuxWorkerIdentity },
+) {
   const claims = await readClaims(file);
   let active = activeClaim(claims);
   if (!active) {
@@ -180,7 +195,7 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     return claim;
   }
 
-  async function fail(snippet, reviewEscalation = false) {
+  async function fail(failure, reviewEscalation = false, snippet = failure) {
     if (task) {
       const send = reviewEscalation ? notifyReview : notify;
       await send({
@@ -191,9 +206,15 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
         dedupeKey: claim.runId,
       });
     }
-    return save({ phase: 'failed', pending: null, pid: null, workerIdentity: null, failure: snippet });
+    return save({ phase: 'failed', pending: null, pid: null, workerIdentity: null, failure, ...(reviewEscalation && { escalationPending: false }) });
   }
 
+  async function finishEscalation() {
+    if (task) await commentReview?.(task.key, claim.runId, claim.failure);
+    return fail(claim.failure, true, escalationSnippet(claim.failure, claim.runId));
+  }
+
+  if (claim.escalationPending) return finishEscalation();
   if (claim.pending && claim.pid && claim.workerIdentity && (await identifyWorker(claim.pid)) === claim.workerIdentity) return claim;
   if (!task) return fail('The claimed task no longer exists.');
   if (!claim.prepared) {
@@ -204,9 +225,13 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
 
   const phase = claim.pending ?? nextPhase(claim.phase);
   const stage = stages[phase];
-  const complete = ({ escalate, runnerFailure, retry, ...patch }) => {
+  const complete = async ({ escalate, runnerFailure, retry, ...patch }) => {
     if (runnerFailure) return fail(runnerFailure);
-    if (escalate) return fail(escalate, true);
+    if (escalate) {
+      // Keep the decision if posting the comment or notification is interrupted.
+      await save({ failure: escalate, escalationPending: true });
+      return finishEscalation();
+    }
     const settled = { ...patch, phase, pending: null, pid: null, workerIdentity: null, ...(claim.retryState && { retryState: null }) };
     if (retry && phase === 'reviewing') {
       return save({ ...settled, phase: 'briefed', reviewRound: claim.reviewRound + 1, worktree: null, attemptBase: null });

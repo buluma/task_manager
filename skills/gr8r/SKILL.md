@@ -136,7 +136,7 @@ The optional agent runner uses the `gr8r-runner.timer` systemd user timer and a 
 
 - To stop the runner taking work, for example at a usage limit, use `gr8r runner pause` (or the button in Settings → Access & automations) rather than systemd: it finishes and saves the stage it is on, claims nothing new, and continues from saved progress after `gr8r runner resume`. `gr8r runner` shows `pausing` until it has stopped and `paused` after.
 - Start one tick with `systemctl --user start gr8r-runner.service`, or enable the one-minute schedule with `systemctl --user enable --now gr8r-runner.timer` once the pilot is configured.
-- Stop scheduling with `systemctl --user disable --now gr8r-runner.timer`. For rollback, let the active tick finish or stop it and its workers with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`, deploy the previous verified runner revision and units, then reload systemd. Keep the claim store and logs. See [docs/runner.md](../../docs/runner.md) for setup and verification.
+- Pause scheduling (for a deploy) with `systemctl --user stop gr8r-runner.timer` and resume with `systemctl --user start gr8r-runner.timer`. Never pause with `disable`: the units are linked into the runner checkout, and `disable` deletes the link. If that happens, restore it with `systemctl --user enable --now ~/.local/share/gr8r-runner/runner/systemd/gr8r-runner.timer`. For rollback, keep the timer stopped, let the active tick finish or stop it and its workers with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`, deploy the previous verified runner revision, then reload systemd. Keep the claim store and logs. See [docs/runner.md](../../docs/runner.md) for setup and verification.
 
 ## Working on the project itself
 

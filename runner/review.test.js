@@ -3,11 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { MAX_SNIPPET } from '../server/notifications.js';
 import { markdownToHtml } from '../src/core/markdown.js';
-import { runClaimTick } from './claims.js';
+import { readClaims, runClaimTick } from './claims.js';
 import { DependencyInstallFailed, ImplementationStopped, PostInstallFailed } from './implementation.js';
 import { ReviewDiffTooLarge } from './review-evidence.js';
-import { createClaude, createReviewStages } from './review.js';
+import { createClaude, createReviewStages, postEscalationComment } from './review.js';
 
 const task = { id: 'task-1', key: 'GR-1', project: 'p1', title: 'Fix greeting', desc: 'Verify the exact greeting' };
 const route = { projectId: 'p1', repo: 'owner/repo', config: { repo: 'owner/repo', clone: '/source', base: 'main', test: 'bun test' } };
@@ -29,6 +30,7 @@ async function runner(
     collectError,
     implementError,
     runnerFailure = false,
+    loseCommentResponse = false,
     workspace = {},
     liveRoute = route,
     routing,
@@ -37,7 +39,16 @@ async function runner(
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
   t.after(() => rm(dir, { recursive: true }));
+  const file = join(dir, 'claims.json');
   const calls = [];
+  const comments = [];
+  const commentApi = async (path, body, method, agent) => {
+    assert.equal(path, `/api/tasks/${inputTask.key}/comments`);
+    if (!body) return { comments };
+    assert.equal(method, 'POST');
+    comments.push({ by: agent, text: body.text });
+    if (loseCommentResponse) throw new Error('Lost comment response');
+  };
   const notices = [];
   const runnerNotices = [];
   const logs = [];
@@ -80,16 +91,17 @@ async function runner(
       },
     });
   const tick = () =>
-    runClaimTick(join(dir, 'claims.json'), {
+    runClaimTick(file, {
       tasks: [inputTask],
-      queue: async () => [inputTask],
+      queue: async () => ((await readClaims(file))[inputTask.id] ? [] : [inputTask]),
       prepare: async () => {},
       // Each tick builds fresh stages, as the runner does, so nothing but the saved claim carries over.
       stages: stages(),
       notify: notice => (runnerFailure ? runnerNotices.push(notice) : assert.fail('Review escalation must be attributed to Claude')),
+      commentReview: (key, runId, notes) => postEscalationComment(commentApi, key, runId, notes, 'Claude'),
       notifyReview: notice => notices.push(notice),
     });
-  return { tick, calls, notices, runnerNotices, logs, live };
+  return { tick, calls, comments, notices, runnerNotices, logs, live };
 }
 
 const models = calls => ({
@@ -198,6 +210,42 @@ test('an unclear task escalates once and never calls Codex', async t => {
   assert.match(notices[0].snippet, /expected greeting/);
 });
 
+test('a long escalation keeps the full reason and posts one Claude comment', async t => {
+  const reason = 'The sanitizer now permits external images.';
+  const suffixLength = `… See run ${'0'.repeat(36)} in claims.json.`.length;
+  const prefix = 'Review the image rule '.repeat(30).slice(0, MAX_SNIPPET - suffixLength - 1);
+  const fullNote = `${prefix}😀 ${'Further context '.repeat(8)}${reason}`.padEnd(1200, '.');
+  assert.equal(fullNote.length, 1200);
+  assert.ok(fullNote.indexOf(reason) > 500);
+  let briefCalls = 0;
+  const { tick, comments, notices } = await runner(t, {
+    reply: () => {
+      briefCalls++;
+      return { verdict: 'escalate', notes: fullNote };
+    },
+    loseCommentResponse: true,
+  });
+
+  await assert.rejects(tick(), /Lost comment response/);
+  assert.equal(comments.length, 1);
+
+  const claim = await tick();
+  assert.equal(claim.phase, 'failed');
+  assert.equal(claim.failure, fullNote);
+  const [{ snippet }] = notices;
+  const suffix = `… See run ${claim.runId} in claims.json.`;
+  assert.ok(snippet.length <= MAX_SNIPPET);
+  assert.ok(snippet.endsWith(suffix));
+  assert.equal(snippet.slice(0, -suffix.length), prefix.slice(0, prefix.lastIndexOf(' ')));
+  assert.doesNotMatch(snippet, /[\uD800-\uDFFF]/u);
+  assert.equal(comments.length, 1);
+  assert.equal(comments[0].by, 'Claude');
+  assert.ok(comments[0].text.includes(fullNote));
+  assert.equal(briefCalls, 1);
+  assert.equal(await tick(), null);
+  assert.equal(comments.length, 1);
+});
+
 test('Codex receives the bounded task fields as untrusted data alongside the brief', async t => {
   const description = 'Keep this marker'.padEnd(32_000, '.');
   const inputTask = { ...task, desc: description + 'Omit this marker' };
@@ -296,6 +344,19 @@ test('a third request for changes escalates and never starts a fourth implementa
   assert.equal(calls.filter(([kind]) => kind === 'codex').length, 3);
   assert.equal(notices.length, 1);
   assert.match(notices[0].snippet, /revision limit/);
+});
+
+test('a revision-limit escalation preserves all 4,000 characters of Claude feedback', async t => {
+  const notes = 'Fix the test. '.padEnd(3998, 'x') + '😀';
+  const { tick, comments } = await runner(t, {
+    verdicts: Array.from({ length: 3 }, () => ({ verdict: 'request changes', notes })),
+  });
+  let claim;
+  for (let i = 0; i < 7; i++) claim = await tick();
+  assert.equal(claim.phase, 'failed');
+  assert.equal(claim.failure, notes);
+  assert.equal(comments.length, 1);
+  assert.ok(comments[0].text.includes(notes));
 });
 
 test('an approval with failed test evidence escalates', async t => {

@@ -52,7 +52,17 @@ export function createClaude({ model, apiKey, fetchUpstream = fetch }) {
   return { model, brief: task => ask(BRIEF_SYSTEM, task), review: (evidence, chosen) => ask(REVIEW_SYSTEM, evidence, chosen) };
 }
 
-const nonempty = (value, max = 4000) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+const MAX_CLAUDE_FIELD = 4000;
+const nonempty = (value, max = MAX_CLAUDE_FIELD) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+
+export async function postEscalationComment(api, task, runId, notes, claudeId) {
+  const path = `/api/tasks/${encodeURIComponent(task)}/comments`;
+  const marker = `\n\nRun ID: ${runId}`;
+  const { comments } = await api(path);
+  if (!comments.some(comment => comment.by === claudeId && comment.text.endsWith(marker)))
+    await api(path, { text: `Claude escalation\n\n${notes}${marker}` }, 'POST', 'Claude');
+}
+
 const validBrief = brief =>
   brief?.verdict === 'proceed' &&
   nonempty(brief.scope) &&
@@ -99,7 +109,7 @@ export function createReviewStages({
     if (route?.projectId !== claim.routing?.projectId || route?.repo !== claim.routing?.repo || !route) return;
     return scopedRepositoryConfig(route.config, claim.context?.repository);
   };
-  const escalation = notes => ({ escalate: notes.slice(0, 500) });
+  const escalation = notes => ({ escalate: notes.length <= MAX_CLAUDE_FIELD ? notes : notes.slice(0, MAX_CLAUDE_FIELD).replace(/[\uD800-\uDBFF]$/u, '') });
   // A runner-side problem the owner must fix, reported by Runner rather than as a question from Claude.
   const runnerFailure = error => {
     if (error instanceof DependencyInstallFailed || error instanceof PostInstallFailed || error instanceof ImplementationStopped)
@@ -210,7 +220,10 @@ export function createReviewStages({
         if (verdict === 'escalate') return escalation(notes);
         const review = { commit: evidence.commit, verdict, notes, tests: evidence.tests };
         if (verdict === 'request changes') {
-          if (claim.reviewRound >= 2) return escalation(`Claude reached the revision limit. ${notes}`);
+          if (claim.reviewRound >= 2) {
+            const explanation = `Claude reached the revision limit. ${notes}`;
+            return escalation(explanation.length <= MAX_CLAUDE_FIELD ? explanation : notes);
+          }
           return { retry: true, review };
         }
         if (verdict !== 'approve' || !evidence.tests.passed)

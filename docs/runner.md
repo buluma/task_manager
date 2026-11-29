@@ -42,6 +42,8 @@ To include a clarification, start a comment on the task with `Runner context:` a
 
 After Codex implements the brief, the runner imports the candidate into its trusted mirror via a Git bundle. It uses a fresh checkout of the imported commit to collect the diff and rerun the project's configured test command in a read-only Bubblewrap sandbox. Tests can write temporary files under `/tmp`. The runner gives Claude the brief, diff, report, and test result. A change request starts a new Codex checkout from the imported commit, with Claude's notes. The runner escalates after two revisions and requires passing tests and a Claude approval for the exact commit before marking the claim approved. Briefing and review each allow three attempts for transient failures. If they run out, Runner raises Needs you with the last error. A failed offline install is not retried: Runner raises Needs you at once with the command that fills the cache. Each Claude call times out after three minutes. The test result uses the command's exit status and retains a bounded head and tail of its output. A diff larger than 128 KiB escalates with its measured size. Enable PR publishing with the host configuration below.
 
+For a Claude escalation, the runner saves the full note (up to 4,000 characters) as the claim failure in `claims.json` and posts it as a Claude comment. The Needs you item includes an excerpt and the run ID for looking up the full note. If a tick is retried, the runner uses the saved note and checks for the run ID on the task before posting again.
+
 ## Implementation sandbox
 
 The implementation code fetches each allowed repository into a runner-owned mirror under `repos/<owner>/<name>`. Each run gets a standalone checkout under `worktrees/<runId>` with independent Git objects and refs. Codex can commit there while the mirror stays outside the sandbox. The checkout is available for sandboxed review and bundle export. The runner can remove it once the run has been published.
@@ -90,11 +92,11 @@ Use a separate checkout at `~/.local/share/gr8r-runner` and keep it on merged `m
 install -d -m 700 ~/.gr8r/runner
 touch ~/.gr8r/runner/runner.env
 chmod 600 ~/.gr8r/runner/runner.env
-install -d ~/.config/systemd/user
-install -m 644 runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer ~/.config/systemd/user/
-systemd-analyze --user verify ~/.config/systemd/user/gr8r-runner.service ~/.config/systemd/user/gr8r-runner.timer
-systemctl --user daemon-reload
+systemd-analyze --user verify runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer
+systemctl --user link "$PWD/runner/systemd/gr8r-runner.service" "$PWD/runner/systemd/gr8r-runner.timer"
 ```
+
+`systemctl --user link` puts symlinks to the checkout's unit files in `~/.config/systemd/user/`, so the units follow the checkout. After a pull that changes them, run `systemctl --user daemon-reload`.
 
 Put the Gr8r URL and token, CLIProxyAPI settings, and scoped publishing settings described above in `~/.gr8r/runner/runner.env` as `KEY=value` entries. Node 22 also accepts an optional `export` prefix. The service reads only this file and requires mode `600`. Set up the mode-`600` `config.json`, register the runner agents, and preseed the pilot repository's dependency cache before enabling pickup.
 
@@ -104,4 +106,4 @@ A tick runs the active claim's stages back to back, saving each before the next 
 
 To pause the runner without touching systemd, for example at a usage limit, use **Pause runner** in Settings → Access & automations, or `gr8r runner pause`. The setting is saved in the workspace (`data.runner`), so it survives server and runner restarts; without it the runner runs. Before each stage a tick re-reads the workspace and, when paused, stops: it claims nothing, and starts no stage, so a stage already under way finishes and is saved first. It then reports `paused` through `PATCH /api/runner`, and Settings and `gr8r runner` move from Pausing to Paused. Resume (the button, or `gr8r runner resume`) lets the next tick continue the saved claim through the usual recovery, or pick up eligible work when no claim is active; that tick reports `running`. A stage the runner was in the middle of is never run twice, and the same task is never claimed twice.
 
-To stop scheduling, run `systemctl --user disable --now gr8r-runner.timer`. Let the active tick finish, or interrupt it and its worker scopes with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`. To roll back, keep the timer disabled, deploy the previously verified runner revision and units, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
+To pause scheduling, for a deploy for example, run `systemctl --user stop gr8r-runner.timer`, and `systemctl --user start gr8r-runner.timer` to resume. Let the active tick finish, or interrupt it and its worker scopes with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`. Don't pause with `disable`: for a linked unit it also removes the link, and a later `enable gr8r-runner.timer` then fails with "Unit file ... does not exist". Use `systemctl --user disable --now gr8r-runner.timer` only to turn the runner off for good. To turn it back on, link and enable it again from the checkout with `systemctl --user enable --now ~/.local/share/gr8r-runner/runner/systemd/gr8r-runner.timer`, then check `systemctl --user list-timers gr8r-runner.timer`. To roll back, keep the timer stopped, deploy the previously verified runner revision, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
