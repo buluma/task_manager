@@ -105,6 +105,14 @@ export function createApp({
     writeStored(closedFile, next);
     closed = next;
   };
+  const withoutRemovedProjects = (store, projects) => {
+    const projectIds = new Set(projects.map(p => p.id));
+    const removed = store.tasks.filter(t => !projectIds.has(t.project)).map(t => t.id);
+    if (!removed.length) return store;
+    const next = { ...store };
+    dropStored(next, removed);
+    return next;
+  };
   const trustedHosts = new Set(allowedHosts.map(normalizeHostname).filter(Boolean));
 
   /* GitHub refusing or unreachable (github.js) stops PR states, the PR finder and the merge check. The first failure
@@ -233,9 +241,16 @@ export function createApp({
     } catch (e) {
       throw new ApiError(400, e.message);
     }
+    if (closedBroken && current?.state.data.projects.some(p => !state.data.projects.some(next => next.id === p.id)))
+      throw new ApiError(503, `${closedFile} is unreadable; fix or restore it first`);
+    let after = current ? withoutRemovedProjects(store, state.data.projects) : store;
+    if (reopened.length) {
+      after = { ...after };
+      dropStored(after, reopened);
+    }
     // The counts of the moved tasks are the server's, whatever the save sends (closed-totals.js).
     // Unreadable closed.json: the store read as empty, so keep the counts the state already has.
-    setTotals(state.data, closedBroken ? current?.state.data.closedTotals : summarizeClosed(store.tasks.filter(t => !reopened.includes(t.id))));
+    setTotals(state.data, closedBroken ? current?.state.data.closedTotals : summarizeClosed(after.tasks));
     // closed.json gains what leaves the save before the state is written, and loses what came back after it, so a
     // crash between the writes leaves a task in both files (which the next save or move settles), never in neither.
     if (store.tasks !== closed.tasks || store.comments !== closed.comments) saveClosed(store);
@@ -245,11 +260,7 @@ export function createApp({
     const next = { rev: rev + 1, state };
     writeStored(dataFile, next);
     current = next;
-    if (reopened.length) {
-      const after = { ...closed };
-      dropStored(after, reopened);
-      saveClosed(after);
-    }
+    if (after !== store) saveClosed(after);
     return json(res, 200, { rev: current.rev });
   }
 
@@ -439,12 +450,19 @@ export function createApp({
       allow('GET', 'PATCH', 'DELETE');
       if (method === 'GET') return json(res, 200, { project: findProject(needState().data, key) });
       if (method === 'DELETE') {
-        if (url.searchParams.get('purge'))
-          return json(
-            res,
-            200,
-            mutate(d => purgeProject(d, key)),
-          );
+        if (url.searchParams.get('purge')) {
+          let after = closed;
+          const result = mutate(d => {
+            const purged = purgeProject(d, key);
+            if (closedBroken) throw new ApiError(503, `${closedFile} is unreadable; fix or restore it first`);
+            after = withoutRemovedProjects(closed, d.projects);
+            setTotals(d, summarizeClosed(after.tasks));
+            return purged;
+          });
+          // The project deletion must be durable before dropping the only copies of its moved work.
+          if (after !== closed) saveClosed(after);
+          return json(res, 200, result);
+        }
         return json(res, 200, { project: mutate((d, p, today, t) => archiveProject(d, key, t)) });
       }
       const body = await readJson(req, 'project');
