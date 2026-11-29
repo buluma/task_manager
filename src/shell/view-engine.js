@@ -2,7 +2,7 @@
 import { DAY, TODAY, diffD, esc, parse } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, PRIOS, STATUSES, labelOptions, sameLabel } from '../core/constants.js';
-import { D, S, canSee, commentsOf, isOver, mem, pColor, proj, visibleProjects } from '../core/store.js';
+import { D, S, canSee, commentsOf, isOpen, isOver, mem, pColor, proj, visibleProjects } from '../core/store.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { av, prIcon, stIcon } from '../ui/helpers.js';
 
@@ -22,6 +22,7 @@ export const FIELDS = {
     icon: 'calendar',
     opts: () => [
       { id: 'overdue', name: 'Overdue' },
+      { id: 'past', name: 'Past' },
       { id: 'today', name: 'Today' },
       { id: 'week', name: 'Next 7 days' },
       { id: 'later', name: 'Later' },
@@ -92,6 +93,7 @@ export function matchF(t, f) {
       if (v === 'nodate') return !t.due;
       if (!t.due) return false;
       const n = diffD(parse(t.due), TODAY);
+      if (v === 'past') return n < 0 && !isOpen(t);
       return v === 'overdue' ? isOver(t) : v === 'today' ? n === 0 : v === 'week' ? n >= 0 && n <= 7 : n > 7;
     });
   } else if (f.f === 'created' || f.f === 'updated') {
@@ -149,6 +151,7 @@ export function groupTasks(ts, g) {
   else if (g === 'due')
     groups = [
       { key: 'overdue', name: 'Overdue' },
+      { key: 'past', name: 'Past' },
       { key: 'today', name: 'Today' },
       { key: 'week', name: 'Next 7 days' },
       { key: 'later', name: 'Later' },

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { app, fields, listeners, page, S, emptyWorkspace } from './app-harness.js';
 import { El } from './fake-dom.js';
 import { TEAMS_SEED } from '../src/core/constants.js';
+import { dOff } from '../src/core/utils.js';
 
 const SRC = new URL('../src/', import.meta.url).pathname;
 const sources = dir =>
@@ -127,6 +128,47 @@ test('the label picker and filter work on free-form labels, and on a built-in on
   assert.deepEqual(S.data.tasks[0].labels, ['Improvement']);
   app.A.popToggleLabel({ dataset: { v: 'Feature' } });
   assert.deepEqual(S.data.tasks[0].labels, ['Improvement', 'Feature']);
+});
+
+test('due-date grouping keeps closed past-due tasks in Past', async () => {
+  const { applyView, FIELDS, groupTasks, viewOf } = await import('../src/shell/view-engine.js');
+  const makeTask = (id, status, due) => ({
+    id,
+    key: id.toUpperCase(),
+    project: 'p1',
+    title: status,
+    status,
+    subtasks: [],
+    deps: [],
+    labels: [],
+    order: 1,
+    created: 1,
+    updated: 1,
+    due,
+  });
+  const yesterday = dOff(-1);
+  const today = dOff(0);
+  const tasks = [
+    makeTask('t1', 'todo', yesterday),
+    makeTask('t2', 'done', yesterday),
+    makeTask('t3', 'cancelled', yesterday),
+    makeTask('t4', 'todo', today),
+    makeTask('t5', 'done', today),
+    makeTask('t6', 'cancelled', today),
+  ];
+  S.data = { ...emptyWorkspace(), tasks };
+  const view = { ...viewOf('tasks'), group: 'due' };
+  const visible = applyView(S.data.tasks, view);
+  const groups = groupTasks(visible, view.group);
+  const groupIds = name => groups.find(group => group.name === name)?.tasks.map(task => task.id);
+
+  assert.deepEqual(groupIds('Past'), ['t2', 't3']);
+  assert.deepEqual(groupIds('Overdue'), ['t1']);
+  assert.deepEqual(new Set(groups.flatMap(group => group.tasks)), new Set(visible));
+  assert.deepEqual(
+    FIELDS.due.opts().find(option => option.id === 'past'),
+    { id: 'past', name: 'Past' },
+  );
 });
 
 test('board columns keep the order the view sorts them in', async () => {
