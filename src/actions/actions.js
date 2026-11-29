@@ -926,22 +926,48 @@ A.react = el => {
 };
 
 /* rich text description */
-document.addEventListener('mousedown', e => {
-  const b = e.target.closest('[data-cmd]');
-  if (!b) return;
-  e.preventDefault();
-  const [cmd, arg] = b.dataset.cmd.split(':');
+let descriptionRange;
+function saveDescriptionRange(ed) {
+  const selection = document.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (range && ed?.contains(range.commonAncestorContainer)) descriptionRange = range.cloneRange();
+}
+document.addEventListener('selectionchange', () => saveDescriptionRange($('#d-desc')));
+document.addEventListener('focusout', e => {
+  if (e.target === $('#d-desc') && e.relatedTarget?.closest('[data-cmd]')) saveDescriptionRange(e.target);
+});
+
+function formatDescription(button, ed) {
+  const [cmd, arg] = button.dataset.cmd.split(':');
   if (cmd === 'createLink') {
     const s = String(getSelection());
     if (/^https?:\/\//.test(s)) document.execCommand('createLink', false, s);
     else toast('Select a URL starting with https:// to turn it into a link', { kind: 'info' });
   } else document.execCommand(cmd, false, arg ? `<${arg}>` : null);
-  const ed = $('#d-desc');
   if (ed) {
     const t = task(ed.dataset.rte);
     t.desc = ed.innerHTML;
     save();
   }
+}
+document.addEventListener('mousedown', e => {
+  const button = e.target.closest('[data-cmd]');
+  if (!button) return;
+  e.preventDefault();
+  formatDescription(button, $('#d-desc'));
+});
+document.addEventListener('click', e => {
+  if (e.detail !== 0) return;
+  const button = e.target.closest?.('[data-cmd]');
+  const ed = $('#d-desc');
+  if (!button || !ed) return;
+  ed.focus();
+  if (descriptionRange && ed.contains(descriptionRange.commonAncestorContainer)) {
+    const selection = document.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(descriptionRange);
+  }
+  formatDescription(button, ed);
 });
 document.addEventListener('input', e => {
   const ed = e.target.closest?.('[data-rte]');
