@@ -421,3 +421,23 @@ test(
     assert.ok(Date.now() - started < 15_000);
   },
 );
+
+test(
+  'the sandbox resolves localhost, runs tools linked through /etc/alternatives and exposes nothing else from the host /etc',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires Bubblewrap and Node' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-hosts-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun') };
+    const script = [
+      'node -e \'require("dns").lookup("localhost", (error, address) => console.log(error ? error.code : address))\'',
+      // Debian links which, awk and other tools through /etc/alternatives.
+      'awk \'BEGIN { print "awk" }\'',
+      'which git',
+      'ls /etc',
+    ].join('\n');
+    const { stdout } = await exec('bwrap', [...sandbox(dir, { readOnly: true, toolchain }), '/usr/bin/sh', '-c', script]);
+    assert.equal(stdout, '127.0.0.1\nawk\n/usr/bin/git\nalternatives\nhosts\n');
+  },
+);

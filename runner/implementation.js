@@ -34,6 +34,8 @@ export class ImplementationStopped extends Error {
 
 const duration = ms => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`);
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
+// The sandbox gets no host /etc. Without a hosts file, localhost does not resolve and local test servers fail.
+const hostsFile = fileURLToPath(new URL('./sandbox-hosts', import.meta.url));
 
 export const implementationAttemptId = ({ runId, reviewRound }) => `${runId}-${reviewRound}`;
 
@@ -158,6 +160,13 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, in
     '--symlink',
     'usr/lib',
     '/lib',
+    '--ro-bind',
+    hostsFile,
+    '/etc/hosts',
+    // Debian routes which, awk, cc and other /usr/bin tools through these symlinks. They point back into /usr and hold no host secrets.
+    '--ro-bind',
+    '/etc/alternatives',
+    '/etc/alternatives',
     '--proc',
     '/proc',
     '--remount-ro',
