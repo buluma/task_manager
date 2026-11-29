@@ -64,8 +64,9 @@ async function fixture(t, workflowChange = false) {
   return { dir, remote, mirror, config, routing, claim, task };
 }
 
-test('publishes an approved commit once, retries attachment, and moves a real Gr8r task to Review', async t => {
+async function publishScenario(t, { stoppedAfterReport = false } = {}) {
   const { dir, remote, mirror, config, routing, claim, task } = await fixture(t);
+  if (stoppedAfterReport) claim.implementation.stoppedAfterReport = true;
   const dataFile = join(dir, 'state.json');
   const members = [{ id: 'm1', name: 'Owner', role: 'Owner' }, ...['Runner', 'Codex', 'Claude'].map(name => ({ id: name, name, agent: true, role: 'Agent' }))];
   await writeFile(
@@ -160,8 +161,11 @@ test('publishes an approved commit once, retries attachment, and moves a real Gr
   assert.equal(creates, 1);
   for (let round = 0; round <= 1; round++) await assert.rejects(readFile(join(dir, 'worktrees', 'run-1-' + round)), { code: 'ENOENT' });
   const { comments } = await api('/api/tasks/' + live.key + '/comments');
-  assert.deepEqual(comments.map(c => c.by).sort(), ['Claude', 'Codex', 'Runner']);
+  assert.deepEqual(comments.map(c => c.by).sort(), ['Claude', 'Codex', 'Runner', ...(stoppedAfterReport ? ['Runner'] : [])]);
   assert.equal(comments.filter(c => c.text === 'PR: ' + pr.html_url).length, 1);
+  const stopNotes = comments.filter(c => c.by === 'Runner' && /did not exit after writing report\.json/.test(c.text));
+  assert.equal(stopNotes.length, stoppedAfterReport ? 1 : 0);
+  if (stoppedAfterReport) assert.match(stopNotes[0].text, /run-1/);
   assert.match(comments.find(c => c.by === 'Codex').text, /Fixed greeting/);
   assert.doesNotMatch(markdownToHtml(comments.find(c => c.by === 'Codex').text), /<a\b/);
   assert.match(comments.find(c => c.by === 'Claude').text, /Greeting test passed/);
@@ -169,7 +173,11 @@ test('publishes an approved commit once, retries attachment, and moves a real Gr
   const refs = await git('git', ['-C', remote, 'for-each-ref', '--format=%(refname)']);
   assert.deepEqual(refs.stdout.trim().split('\n').sort(), ['refs/heads/' + pr.head.ref, 'refs/heads/main'].sort());
   assert.equal(JSON.parse(await readFile(claimsFile, 'utf8'))[live.id].publication.url, pr.html_url);
-});
+}
+
+test('publishes an approved commit once, retries attachment, and moves a real Gr8r task to Review', t => publishScenario(t));
+
+test('a commit Codex left behind after Runner stopped it is published with a note from Runner', t => publishScenario(t, { stoppedAfterReport: true }));
 
 test('unapproved, moved or mismatched claims fail before Git or GitHub runs', async t => {
   const { dir, config, routing, claim, task } = await fixture(t);

@@ -7,7 +7,17 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
-import { cleanupWorktree, createWorktree, DependencyInstallFailed, readReport, runCodex, sandbox, scopedSandbox, withToolchain } from './implementation.js';
+import {
+  cleanupWorktree,
+  createWorktree,
+  DependencyInstallFailed,
+  ImplementationStopped,
+  readReport,
+  runCodex,
+  sandbox,
+  scopedSandbox,
+  withToolchain,
+} from './implementation.js';
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec('git', args, { cwd })).stdout.trim();
@@ -275,5 +285,139 @@ test(
       return stdout;
     });
     assert.equal(output, 'bundled\n');
+  },
+);
+
+// Replaces the launcher so a test can script the worker. It runs on the host in the attempt's worktree, without systemd or Bubblewrap.
+async function fakeLauncher(t, dir, body) {
+  const bin = join(dir, 'bin');
+  await mkdir(bin, { recursive: true });
+  const launcher = join(bin, 'systemd-run');
+  await writeFile(
+    launcher,
+    `#!${process.execPath}
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+process.chdir(args[args.indexOf('/workspace') - 1]);
+const commit = () => {
+  fs.writeFileSync('hello.txt', 'updated\\n');
+  execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Update greeting']);
+};
+const report = (value = { summary: 'Updated greeting', commands: [], openQuestions: [] }) => fs.writeFileSync('report.json', JSON.stringify(value));
+const hang = () => setInterval(() => {}, 1000);
+process.stdin.resume();
+${body}
+`,
+    { mode: 0o700 },
+  );
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${bin}:${originalPath}`;
+  t.after(() => {
+    process.env.PATH = originalPath;
+  });
+  return launcher;
+}
+
+async function scriptedRun(t, body, options = {}) {
+  const { dir, config } = await fixture(t);
+  const checkout = await createWorktree(dir, config, 'scripted');
+  const codexBin = await fakeLauncher(t, dir, body);
+  const started = Date.now();
+  const outcome = await runCodex({ ...checkout, brief: 'Change the greeting.', codexBin, watchMs: 50, ...options }).catch(error => error);
+  return { outcome, elapsed: Date.now() - started, ...checkout };
+}
+
+test('the worker deadline defaults to 60 minutes and can be shortened', () => {
+  assert.deepEqual(scopedSandbox(['--fixture']).slice(-5), ['timeout', '--kill-after=10s', '60m', 'bwrap', '--fixture']);
+  assert.deepEqual(scopedSandbox(['--fixture'], { deadline: '2s' }).slice(-5), ['timeout', '--kill-after=10s', '2s', 'bwrap', '--fixture']);
+});
+
+test('a worker with no output and no inference request is stopped as idle', async t => {
+  const { outcome, elapsed } = await scriptedRun(t, `process.stdout.write('started\\n'); hang();`, { idleMs: 300 });
+  assert.ok(outcome instanceof ImplementationStopped, outcome.message);
+  assert.equal(outcome.reason, 'idle');
+  assert.match(outcome.message, /no output and made no inference request/);
+  assert.ok(elapsed < 5000, `stopped after ${elapsed} ms`);
+});
+
+test('an inference request in flight keeps a silent worker from counting as idle and advances activity', async t => {
+  const saves = [];
+  const inference = {
+    inFlight: 1,
+    get lastActivityAt() {
+      return Date.now();
+    },
+  };
+  const checkpoint = async ({ activityAt }) => {
+    if (activityAt !== undefined) saves.push(activityAt);
+  };
+  const { outcome } = await scriptedRun(t, `setTimeout(() => process.exit(3), 1000);`, { idleMs: 200, inference, checkpoint, activityIntervalMs: 100 });
+  assert.ok(!(outcome instanceof ImplementationStopped), outcome.message);
+  assert.match(outcome.message, /exited with 3/);
+  assert.ok(saves.length > 0, 'relay activity is saved although the worker printed nothing');
+});
+
+test('a worker that writes report.json and then lingers is stopped, and its candidate must still validate', async t => {
+  const { outcome, elapsed } = await scriptedRun(t, `report({ summary: 'incomplete' }); hang();`, { reportGraceMs: 300 });
+  assert.ok(outcome instanceof ImplementationStopped, outcome.message);
+  assert.equal(outcome.reason, 'lingered');
+  assert.match(outcome.message, /did not exit after writing report.json/);
+  assert.match(outcome.message, /report/i);
+  assert.ok(elapsed < 5000, `stopped after ${elapsed} ms`);
+});
+
+for (const code of [124, 137]) {
+  test(`a worker that ends with timeout's exit status ${code} reached the hard deadline`, async t => {
+    const { outcome } = await scriptedRun(t, `process.exit(${code});`);
+    assert.ok(outcome instanceof ImplementationStopped, outcome.message);
+    assert.equal(outcome.reason, 'deadline');
+    assert.match(outcome.message, /60m deadline/);
+  });
+}
+
+test(
+  'a sandboxed worker that commits, reports and then hangs is stopped and its candidate validated',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope and Bubblewrap' },
+  async t => {
+    const { dir, config } = await fixture(t);
+    const { worktree, baseCommit } = await createWorktree(dir, config, 'linger');
+    const codexBin = join(dir, 'fixture-codex');
+    await writeFile(
+      codexBin,
+      `#!/usr/bin/sh
+set -eu
+printf 'updated\\n' > hello.txt
+git commit -qam 'Update greeting'
+printf '%s' '{"summary":"Updated greeting","commands":[],"openQuestions":[]}' > report.json
+echo reported
+sleep 30
+`,
+      { mode: 0o700 },
+    );
+    const started = Date.now();
+    const result = await runCodex({ worktree, baseCommit, brief: 'Change the greeting.', codexBin, watchMs: 50, reportGraceMs: 500 });
+    assert.ok(Date.now() - started < 15_000);
+    assert.equal(result.stoppedAfterReport, true);
+    assert.equal(result.report.summary, 'Updated greeting');
+    assert.notEqual(result.commit, baseCommit);
+  },
+);
+
+test(
+  'a sandboxed worker that outlives a short deadline is stopped by timeout and reported as the deadline',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope and Bubblewrap' },
+  async t => {
+    const { dir, config } = await fixture(t);
+    const checkout = await createWorktree(dir, config, 'deadline');
+    const codexBin = join(dir, 'fixture-codex');
+    // Output keeps the idle check away, so only the deadline can end this worker.
+    await writeFile(codexBin, '#!/usr/bin/sh\nwhile :; do echo working; sleep 0.1; done\n', { mode: 0o700 });
+    const started = Date.now();
+    const outcome = await runCodex({ ...checkout, brief: 'Change the greeting.', codexBin, deadline: '1s' }).catch(error => error);
+    assert.ok(outcome instanceof ImplementationStopped, outcome.message);
+    assert.equal(outcome.reason, 'deadline');
+    assert.match(outcome.message, /1s deadline/);
+    assert.ok(Date.now() - started < 15_000);
   },
 );
