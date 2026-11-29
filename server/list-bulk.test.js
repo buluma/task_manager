@@ -6,7 +6,7 @@ const { renderPage } = await import('../src/shell/layout.js');
 const { viewOf } = await import('../src/shell/view-engine.js');
 
 function setup({ filtered = true, collapsed = false, route = 'tasks', params = {}, key = 'tasks', mode = 'list' } = {}) {
-  const row = (id, priority) => ({
+  const row = (id, priority, created) => ({
     id,
     key: id.toUpperCase(),
     title: id,
@@ -14,13 +14,13 @@ function setup({ filtered = true, collapsed = false, route = 'tasks', params = {
     priority,
     status: 'todo',
     assignee: 'm1',
-    created: Date.now(),
+    created,
     labels: [],
     subtasks: [],
     deps: [],
   });
   S.data = emptyWorkspace();
-  S.data.tasks = [row('t1', 'urgent'), row('t2', 'medium')];
+  S.data.tasks = [row('t1', 'urgent', 2), row('t2', 'medium', 1)];
   S.data.members.push({ ...S.data.members[0], id: 'm2', name: 'Other' });
   S.views = {};
   S.ui.route = route;
