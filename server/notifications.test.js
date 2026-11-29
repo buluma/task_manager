@@ -12,6 +12,7 @@ const fixture = () => ({
     members: [
       { id: 'm1', name: 'Me', role: 'Owner' },
       { id: 'agent-claude', name: 'Claude', role: 'Agent', agent: true },
+      { id: 'agent-runner', name: 'Runner', role: 'Agent', agent: true },
     ],
     projects: [{ id: 'p1', key: 'GR', seq: 0, name: 'Tasks', status: 'active' }],
     tasks: [],
@@ -109,6 +110,53 @@ test('concurrent notification retries persist one Inbox item for a task', async 
     replies.map(reply => reply.body.notification.id),
     [saved.id, saved.id],
   );
+});
+
+test('unchanged runner notices preserve the workspace revision and file', async () => {
+  const t = await task();
+  const notice = {
+    task: t.key,
+    type: 'needs',
+    text: 'Agent pickup needs attention',
+    snippet: 'Project has no agent pickup.',
+    dedupeKey: 'runner-eligibility',
+  };
+  const post = body => call('POST', '/api/notifications', body, 'Runner');
+  const apiRev = async () => (await call('GET', '/api/rev')).body.rev;
+  const stored = () => {
+    const content = fs.readFileSync(dataFile, 'utf8');
+    return { rev: JSON.parse(content).rev, mtime: fs.statSync(dataFile).mtimeMs, content };
+  };
+
+  const first = await post(notice);
+  assert.equal(first.status, 201);
+  const { id } = first.body.notification;
+  const marked = await call('PATCH', `/api/notifications/${id}`, { read: true });
+  assert.equal(marked.status, 200);
+  assert.equal(marked.body.notification.read, true);
+
+  const beforeRev = await apiRev();
+  // Set an older mtime so even an immediate rewrite is detectable.
+  fs.utimesSync(dataFile, NOW, NOW);
+  const beforeFile = stored();
+  for (let tick = 0; tick < 3; tick++) {
+    NOW = new Date(NOW.getTime() + 60_000);
+    const repeat = await post(notice);
+    assert.equal(repeat.status, 201);
+    assert.deepEqual(repeat.body.notification, marked.body.notification);
+    assert.equal(await apiRev(), beforeRev);
+    assert.deepEqual(stored(), beforeFile);
+  }
+
+  const snippet = 'Task has no runner route.';
+  const changed = await post({ ...notice, snippet });
+  assert.equal(changed.status, 201);
+  assert.equal(changed.body.notification.id, id);
+  assert.equal(changed.body.notification.snippet, snippet);
+  assert.equal(changed.body.notification.read, false);
+  assert.equal(await apiRev(), beforeRev + 1);
+  assert.equal(stored().rev, beforeFile.rev + 1);
+  assert.deepEqual(notifs(), [changed.body.notification]);
 });
 
 test('POST /api/notifications rejects bad input without changing anything', async () => {
