@@ -75,18 +75,24 @@ async function renameAndAdopt(key) {
   await adoptServer();
 }
 
+// The fixture drives each save itself so the debounced push cannot race the API read.
+async function flushSave() {
+  clearTimeout(store._saveT);
+  await sync.push();
+}
+
 test('archive Undo preserves an unrelated API edit already adopted by the tab', async () => {
   await seed(['todo', 'todo']);
   const snap = app.snapshot();
   app.A.archiveTask({ dataset: { id: 't1' } });
   const after = app.snapshot();
-  await sync.push();
+  await flushSave();
   await renameAndAdopt('GR-2');
   assert.equal(store.task('t1').archived, true);
 
   app.restore(snap, after);
   const local = store.S.data.tasks;
-  await sync.push();
+  await flushSave();
   const { data } = await sync.pull();
   for (const tasks of [data.tasks, local]) {
     assert.equal(!!tasks.find(t => t.id === 't1').archived, false);
@@ -106,7 +112,7 @@ test('bulk done Undo preserves adopted API edits and later local edits', async (
   });
   store.S.ui.pop = { key: 'p:p1' };
   app.A.colDoneAll({ dataset: { id: 'todo' } });
-  await sync.push();
+  await flushSave();
   await renameAndAdopt('GR-3');
   assert.deepEqual(
     store.S.data.tasks.map(t => t.status),
@@ -116,7 +122,7 @@ test('bulk done Undo preserves adopted API edits and later local edits', async (
 
   undoButton.onclick();
   const local = store.S.data.tasks;
-  await sync.push();
+  await flushSave();
   const { data } = await sync.pull();
   for (const tasks of [data.tasks, local]) {
     assert.deepEqual(

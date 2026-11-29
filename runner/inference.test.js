@@ -125,28 +125,35 @@ test('the relay allows 160 requests a run by default and refuses an invalid limi
 });
 
 test('relay reports requests in flight and when it last saw one', async t => {
-  let release;
-  const held = new Promise(resolve => (release = resolve));
+  const started = Promise.withResolvers();
+  const held = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
   const relay = await startInferenceRelay({
     apiKey: 'fixture-key',
     model: 'fixture-model',
-    async fetchUpstream() {
-      await held;
+    async fetchUpstream(_url, { signal }) {
+      signal.addEventListener('abort', closed.resolve, { once: true });
+      started.resolve();
+      await held.promise;
       return new Response('done');
     },
   });
   t.after(relay.close);
   assert.equal(relay.inFlight, 0);
   assert.equal(relay.lastActivityAt, 0);
-  const before = Date.now();
   const pending = send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model', input: 'Hello' });
-  while (relay.inFlight === 0) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(relay.inFlight, 1);
-  assert.ok(relay.lastActivityAt >= before);
-  const started = relay.lastActivityAt;
-  await new Promise(resolve => setTimeout(resolve, 20));
-  release();
+  try {
+    await Promise.race([started.promise, pending.then(() => assert.fail('request completed before reaching the upstream'))]);
+    assert.equal(relay.inFlight, 1);
+    assert.equal(relay.lastActivityAt, clock);
+  } finally {
+    clock++;
+    held.resolve();
+  }
   assert.equal((await pending).text, 'done');
-  while (relay.inFlight !== 0) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.ok(relay.lastActivityAt > started);
+  await closed.promise;
+  assert.equal(relay.inFlight, 0);
+  assert.equal(relay.lastActivityAt, clock);
 });

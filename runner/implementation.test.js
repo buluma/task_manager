@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
+import { waitForRelease } from './worker-fixture.js';
 import {
   cleanupWorktree,
   codexPrompt,
@@ -362,20 +364,45 @@ test('a worker with no output and no inference request is stopped as idle', asyn
 });
 
 test('an inference request in flight keeps a silent worker from counting as idle and advances activity', async t => {
-  const saves = [];
+  const idleMs = 200;
+  let clock = Date.now();
+  let worktree;
+  let requestAt = 0;
+  let released = false;
+  t.mock.method(Date, 'now', () => clock);
   const inference = {
-    inFlight: 1,
     get lastActivityAt() {
-      return Date.now();
+      return requestAt;
+    },
+    get inFlight() {
+      // Release the silent worker only once the watchdog checks it past the idle cutoff.
+      if (requestAt && clock - requestAt >= idleMs && !released) {
+        released = true;
+        writeFileSync(join(worktree, 'release-worker'), '');
+      }
+      return 1;
     },
   };
-  const checkpoint = async ({ activityAt }) => {
-    if (activityAt !== undefined) saves.push(activityAt);
+  const saves = [];
+  const checkpoint = async ({ pid, worktree: workerDir, activityAt }) => {
+    if (pid) {
+      worktree = workerDir;
+      requestAt = ++clock;
+    }
+    if (activityAt !== undefined) {
+      saves.push(activityAt);
+      clock += idleMs;
+    }
   };
-  const { outcome } = await scriptedRun(t, `setTimeout(() => process.exit(3), 1000);`, { idleMs: 200, inference, checkpoint, activityIntervalMs: 100 });
+  const { outcome } = await scriptedRun(
+    t,
+    `${waitForRelease}
+whenReleased('release-worker', () => { process.exitCode = 3; });`,
+    { idleMs, inference, checkpoint },
+  );
   assert.ok(!(outcome instanceof ImplementationStopped), outcome.message);
   assert.match(outcome.message, /exited with 3/);
-  assert.ok(saves.length > 0, 'relay activity is saved although the worker printed nothing');
+  assert.deepEqual(saves, [requestAt], 'relay activity is saved although the worker printed nothing');
 });
 
 test('a worker that writes report.json and then lingers is stopped, and its candidate must still validate', async t => {

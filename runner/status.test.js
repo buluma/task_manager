@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { readFileSync, watch, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { linuxWorkerIdentity, readClaims, runClaimTick, withClaimLock } from './claims.js';
 import { implementationAttemptId, runCodex, runLogPath, worktreePath } from './implementation.js';
 import { runnerStatus } from './status.js';
+import { waitForRelease } from './worker-fixture.js';
 
 const exec = promisify(execFile);
 const cli = new URL('./index.js', import.meta.url);
@@ -29,10 +30,11 @@ async function fixture(t) {
   return { home, dir, claims, state, worktree, log, lock: `${claims}.lock` };
 }
 
-async function snapshot({ claims, state, dir, lock }) {
+async function snapshot({ claims, state, dir, lock }, liveTick) {
+  const files = [state, lock, join(dir, 'runner.env'), ...(liveTick ? [] : [claims])];
   return Promise.all([
-    readdir(dir),
-    ...[claims, state, lock].map(async file => {
+    readdir(dir).then(entries => entries.filter(name => !liveTick || !/^claims\.json\.[\da-f-]{36}\.tmp$/.test(name)).sort()),
+    ...files.map(async file => {
       try {
         return [await readFile(file), (await stat(file, { bigint: true })).mtimeNs];
       } catch (error) {
@@ -43,10 +45,9 @@ async function snapshot({ claims, state, dir, lock }) {
   ]);
 }
 
-// `unchanged: false` is for a status call made while a live tick is still saving the claim; the other tests check that
-// status itself writes nothing.
-async function status(files, command = 'status', { unchanged = true } = {}) {
-  const before = await snapshot(files);
+// A live tick can replace claims.json and create a temporary claim file in the runner directory.
+async function status(files, command = 'status', { liveTick = false } = {}) {
+  const before = await snapshot(files, liveTick);
   try {
     const { stdout, stderr } = await exec(process.execPath, [cli.pathname, command], {
       env: { ...process.env, HOME: files.home, GR8R_TOKEN: '', GR8R_RUNNER_GITHUB_TOKEN: secret },
@@ -54,7 +55,7 @@ async function status(files, command = 'status', { unchanged = true } = {}) {
     assert.equal(stderr, '');
     return stdout;
   } finally {
-    if (unchanged) assert.deepEqual(await snapshot(files), before);
+    assert.deepEqual(await snapshot(files, liveTick), before);
   }
 }
 
@@ -147,6 +148,31 @@ test('status accepts a legacy claim and reports unknown activity', processFixtur
   assert.match(output, /Last activity: unknown/);
 });
 
+// Install the watch before checking the file so an early write cannot be missed. Bun can drop later change events
+// for a file that is still being written, so a poll with no deadline backs the watch up; the test's timeout bounds it.
+function watchTruncatedLog(log) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const check = () => {
+    try {
+      const content = readFileSync(log, 'utf8');
+      if (content.endsWith('[Codex output truncated]\n')) resolve(content);
+    } catch (error) {
+      if (error.code !== 'ENOENT') reject(error);
+    }
+  };
+  const watcher = watch(dirname(log), check);
+  watcher.on('error', reject);
+  const poll = setInterval(check, 10);
+  check();
+  return {
+    truncated: promise,
+    close: () => {
+      clearInterval(poll);
+      watcher.close();
+    },
+  };
+}
+
 test('worker output advances persisted activity after the log fills', { timeout: 10_000 }, async t => {
   const files = await fixture(t);
   const { worktree } = files;
@@ -157,16 +183,12 @@ test('worker output advances persisted activity after the log fills', { timeout:
   await writeFile(
     worker,
     `#!${process.execPath}
-const fs = require('node:fs');
+${waitForRelease}
 process.stdin.resume();
 process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
-  const start = Date.now();
-  const timer = setInterval(() => {
-    if (Date.now() - start > 5000) process.exit(2);
-    if (!fs.existsSync(${JSON.stringify(release)})) return;
-    clearInterval(timer);
+  whenReleased(${JSON.stringify(release)}, () => {
     process.stdout.write('after truncation', () => { process.exitCode = 3; });
-  }, 10);
+  });
 });
 `,
     { mode: 0o700 },
@@ -184,57 +206,75 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
     }),
   );
   const notices = [];
+  const logWatch = watchTruncatedLog(files.log);
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
+  const saves = [];
   const tick = runClaimTick(files.claims, {
     tasks: [task],
-    stages: { implementing: { start: (_claim, checkpoint) => runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint }) } },
+    stages: {
+      implementing: {
+        start: (_claim, checkpoint) =>
+          runCodex({
+            worktree,
+            codexBin: worker,
+            brief: 'fixture',
+            async checkpoint(patch) {
+              await checkpoint(patch);
+              if (patch.activityAt !== undefined) saves.push(patch.activityAt);
+            },
+          }),
+      },
+    },
     notify: notice => notices.push(notice),
   });
   const outcome = tick.catch(error => error);
   let firstLog;
-  for (let i = 0; i < 200; i++) {
-    firstLog = await readFile(files.log, 'utf8').catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-      return '';
-    });
-    if (firstLog.endsWith('[Codex output truncated]\n')) break;
-    await delay(10);
+  try {
+    firstLog = await Promise.race([
+      logWatch.truncated,
+      outcome.then(result => {
+        throw new Error('Tick ended before truncating the log', { cause: result });
+      }),
+    ]);
+    assert.match(firstLog, /\[Codex output truncated\]/);
+    const output = await status(files, 'status', { liveTick: true });
+    assert.ok(output.includes(`Log: ${files.log}`));
+    assert.doesNotMatch(output, /Codex output truncated/);
+  } finally {
+    logWatch.close();
+    clock++;
+    await writeFile(release, '');
+    await outcome;
   }
-  assert.match(firstLog, /\[Codex output truncated\]/);
-  // The worker is still running here, and its tick saves activity while status reads.
-  const output = await status(files, 'status', { unchanged: false });
-  assert.ok(output.includes(`Log: ${files.log}`));
-  assert.doesNotMatch(output, /Codex output truncated/);
-  const before = (await readClaims(files.claims)).t1.activityAt;
-  const releaseAt = Date.now();
-  await delay(20);
-  await writeFile(release, '');
   const finished = await outcome;
   assert.equal(finished.phase, 'failed');
   assert.equal(notices.length, 1);
   assert.match(notices[0].snippet, /exited with 3/);
   assert.ok(notices[0].snippet.endsWith(files.log));
-  const { activityAt } = (await readClaims(files.claims)).t1;
-  assert.ok(activityAt > before && activityAt > releaseAt);
+  assert.equal(saves.at(-1), clock, 'output after truncation produces a newer activity checkpoint');
+  assert.equal((await readClaims(files.claims)).t1.activityAt, clock);
   assert.equal(await readFile(files.log, 'utf8'), firstLog);
 });
 
-test('steady worker output saves activity at most once per interval and saves the last activity on exit', { timeout: 10_000 }, async t => {
+test('worker output inside the activity interval is coalesced and saved on exit', { timeout: 10_000 }, async t => {
   const files = await fixture(t);
   const { worktree } = files;
   const worker = join(files.dir, 'systemd-run');
+  const nextOutput = join(files.dir, 'next-output');
+  const exit = join(files.dir, 'exit-worker');
   await mkdir(worktree, { recursive: true });
-  // Output every 10 ms for about 600 ms, then exit shortly after the last chunk.
   await writeFile(
     worker,
     `#!${process.execPath}
+${waitForRelease}
 process.stdin.resume();
-let n = 0;
-const timer = setInterval(() => {
-  process.stdout.write('chunk\\n');
-  if (++n < 60) return;
-  clearInterval(timer);
-  setTimeout(() => process.exit(3), 50);
-}, 10);
+process.stdout.write('first chunk');
+whenReleased(${JSON.stringify(nextOutput)}, () => {
+  process.stdout.write('last chunk', () => {
+    whenReleased(${JSON.stringify(exit)}, () => { process.exitCode = 3; });
+  });
+});
 `,
     { mode: 0o700 },
   );
@@ -243,18 +283,32 @@ const timer = setInterval(() => {
   t.after(() => {
     process.env.PATH = originalPath;
   });
+  const start = Date.now();
+  let clock = start;
+  t.mock.method(Date, 'now', () => clock);
+  const interval = 60_000;
+  let deferred = false;
+  // Hold the worker open until runCodex defers the checkpoint for its last chunk.
+  const setTimer = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms, ...args) => {
+    if (ms === interval) {
+      deferred = true;
+      writeFileSync(exit, '');
+    }
+    return setTimer(callback, ms, ...args);
+  });
   const saves = [];
-  const checkpoint = async ({ activityAt }) => {
+  const checkpoint = ({ activityAt }) => {
     if (activityAt === undefined) return;
     saves.push(activityAt);
-    await delay(5);
+    if (saves.length === 1) {
+      clock++;
+      writeFileSync(nextOutput, '');
+    } else if (!deferred) writeFileSync(exit, '');
   };
-  const error = await runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint, activityIntervalMs: 200 }).catch(error => error);
-  const exitedAt = Date.now();
-  assert.match(error.message, /exited with 3/);
-  // About 600 ms of output at a 200 ms interval: the first save, a few interval saves and the final one.
-  assert.ok(saves.length >= 2 && saves.length <= 6, `expected 2 to 6 activity saves, got ${saves.length}`);
-  assert.ok(saves.at(-1) >= exitedAt - 150, 'the last output before exit is saved');
+  await assert.rejects(runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint, activityIntervalMs: interval }), /exited with 3/);
+  assert.ok(deferred, 'the second chunk is deferred until the interval elapses or the worker exits');
+  assert.deepEqual(saves, [start, start + 1]);
 });
 
 test('status excludes transcript, environment and other claim content', processFixture, async t => {
