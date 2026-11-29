@@ -13,6 +13,7 @@ import {
   createWorktree,
   DependencyInstallFailed,
   ImplementationStopped,
+  inspectImplementationBase,
   PostInstallFailed,
   readReport,
   runCodex,
@@ -61,6 +62,23 @@ test('each checkout has independent Git metadata and its own worktree', async t 
   assert.equal((await stat(outside)).mode & 0o777, 0o500);
   await assert.rejects(readFile(join(first.worktree, 'hello.txt')), { code: 'ENOENT' });
   assert.equal(await git(second.worktree, 'rev-parse', 'HEAD'), initial);
+});
+
+test('the inspected base and tracked paths stay pinned after the mirror sees a newer head', async t => {
+  const { dir, source, config } = await fixture(t);
+  const original = await inspectImplementationBase(dir, config);
+  assert.deepEqual(original.paths, ['hello.txt']);
+
+  await writeFile(join(source, 'second.txt'), 'later');
+  await git(source, 'add', 'second.txt');
+  await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'advance head');
+  const latest = await inspectImplementationBase(dir, config);
+  assert.notEqual(latest.baseCommit, original.baseCommit);
+  assert.deepEqual(latest.paths, ['hello.txt', 'second.txt']);
+
+  const initialCheckout = await createWorktree(dir, config, 'pinned', { pinnedBase: original.baseCommit });
+  assert.equal(await git(initialCheckout.worktree, 'rev-parse', 'HEAD'), original.baseCommit);
+  await assert.rejects(readFile(join(initialCheckout.worktree, 'second.txt')), { code: 'ENOENT' });
 });
 
 test('a tracked .env is rejected before the checkout is used by the worker', async t => {
@@ -235,7 +253,7 @@ printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > 
     assert.doesNotMatch(review.diff, /uncommitted|private.txt/);
     await assert.rejects(collectReviewEvidence({ ...proposal, commit: 'a'.repeat(40), dir, runId: 'fixture', round: 1, config }), /differs/);
 
-    const revision = await createWorktree(dir, config, 'revision', review.commit);
+    const revision = await createWorktree(dir, config, 'revision', { importedCommit: review.commit });
     assert.equal(revision.baseCommit, review.commit);
     assert.equal(await readFile(join(revision.worktree, 'hello.txt'), 'utf8'), 'updated\n');
   },
