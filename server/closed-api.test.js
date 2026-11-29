@@ -378,6 +378,53 @@ test('the app reads moved tasks through the open /api/closed; the CLI lists them
   assert.equal(stored().rev, 2, 'reads change nothing');
 });
 
+async function startWithArchivedProject() {
+  const state = fixture();
+  const [done, open] = state.data.tasks;
+  state.data.projects.push({ ...state.data.projects[0], id: 'p2', key: 'OLD', name: 'Old', seq: 3 });
+  state.data.tasks = [
+    { ...open, key: 'GR-1', deps: [] },
+    { ...open, id: 't3', key: 'OLD-1', project: 'p2', deps: [] },
+    { ...open, id: 't4', key: 'OLD-2', project: 'p2', deps: [], archived: true, archivedAt: ago(2) },
+    { ...done, key: 'OLD-3', project: 'p2' },
+  ];
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
+  await start({ closedDays: 30 });
+  assert.deepEqual(app.moveClosedWork(), ['OLD-3']);
+  assert.equal((await call('DELETE', '/api/projects/OLD')).status, 200);
+}
+
+for (const [query, keys] of [
+  ['project=OLD', ['OLD-1']],
+  ['project=OLD&archived=1', ['OLD-1', 'OLD-2']],
+  ['project=OLD&moved=1', ['OLD-3']],
+]) {
+  test(`listing tasks in an archived project with ?${query}`, async () => {
+    await startWithArchivedProject();
+    const { status, body } = await call('GET', `/api/tasks?${query}`);
+    assert.equal(status, 200, body.error);
+    assert.deepEqual(body.tasks.map(task => task.key).sort(), keys);
+  });
+}
+
+test('task project validation rejects writes into archived projects and reads for unknown projects', async () => {
+  await startWithArchivedProject();
+  const before = stored();
+  assert.deepEqual(await call('POST', '/api/tasks', { title: 'New task', project: 'OLD' }), {
+    status: 400,
+    body: { error: 'unknown project: OLD' },
+  });
+  assert.deepEqual(await call('PATCH', '/api/tasks/GR-1', { project: 'OLD' }), {
+    status: 400,
+    body: { error: 'unknown project: OLD' },
+  });
+  assert.deepEqual(await call('GET', '/api/tasks?project=NOPE'), {
+    status: 400,
+    body: { error: 'unknown project: NOPE' },
+  });
+  assert.deepEqual(stored(), before);
+});
+
 for (const via of ['API', 'browser']) {
   test(`a project purge through the ${via} removes only its moved tasks and comments`, async () => {
     const state = fixture();

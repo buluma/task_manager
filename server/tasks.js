@@ -52,9 +52,13 @@ export const localIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
 
 export { isDate };
 
-function projectOf(data, ref) {
+function lookupProject(data, ref, { includeArchived = false } = {}) {
   const r = String(ref).toLowerCase();
-  return data.projects.find(p => !p.archived && (p.id.toLowerCase() === r || p.key.toLowerCase() === r));
+  return data.projects.find(p => (includeArchived || !p.archived) && (p.id.toLowerCase() === r || p.key.toLowerCase() === r));
+}
+
+function projectOf(data, ref) {
+  return lookupProject(data, ref);
 }
 
 /* Descriptions are stored as small HTML, which the app shows as is. Plain text (the default) is escaped, blank
@@ -192,7 +196,7 @@ export function listTasks(data, prefs, query, today) {
   const withPr = q.pr ? tasksWithPr(data.comments) : null;
   if (q.workspace && !isWorkspace(q.workspace)) throw bad(`workspace must be one of: ${WORKSPACES.map(w => w.id).join(', ')}`);
   const inWs = q.workspace ? new Set(data.projects.filter(p => inWorkspace(p, q.workspace)).map(p => p.id)) : null;
-  const proj = q.project ? projectOf(data, q.project) : null;
+  const proj = q.project ? lookupProject(data, q.project, { includeArchived: true }) : null;
   if (q.project && !proj) throw bad(`unknown project: ${q.project}`);
   let cycle = q.cycle;
   if (cycle === 'current') cycle = cycleStart(today, +(prefs?.weekStart ?? 1));
