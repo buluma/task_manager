@@ -17,13 +17,41 @@ async function git(mirror, args, env) {
   }
 }
 
+// GitHub never wraps a code block, so a long line scrolls sideways. Break lines at spaces, and split a word longer than
+// a whole line.
+const WIDTH = 100;
+function wrap(line) {
+  if (line.length <= WIDTH) return [line];
+  const rows = [];
+  // Null until a row starts, so indentation and repeated spaces inside a row are kept.
+  let row = null;
+  for (const word of line.split(' ')) {
+    if (row !== null && row.length + 1 + word.length > WIDTH) {
+      rows.push(row);
+      row = null;
+    }
+    row = row === null ? word : `${row} ${word}`;
+    while (row.length > WIDTH) {
+      // Never split a surrogate pair, which would put invalid text in the request.
+      const cut = /[\uD800-\uDBFF]/.test(row[WIDTH - 1]) ? WIDTH - 1 : WIDTH;
+      rows.push(row.slice(0, cut));
+      row = row.slice(cut);
+    }
+  }
+  return [...rows, row];
+}
+
 function evidence(value) {
-  // Keep the model's text inside the app renderer's fenced code block.
+  // Keep the model's text inside a fenced code block, so its Markdown, links and mentions do not render on GitHub.
   const lines = String(value ?? '')
     .slice(0, 12_000)
-    .split(/\r\n?|\n/);
-  return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ').slice(0, 1000)), '```'].join('\n');
+    .split(/\r\n?|\n/)
+    .flatMap(wrap);
+  return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ')), '```'].join('\n');
 }
+
+// Long evidence starts collapsed. The summary is the runner's own text, never the model's.
+const folded = (summary, block) => `<details>\n<summary>${summary}</summary>\n\n${block}\n\n</details>`;
 
 // GitHub's closing keywords and the words the Gr8r server's PR finder reads before a task key (BODY_WORDS in
 // server/github.js). It scans the whole body, code blocks included, so model text is fenced and these words get a
@@ -72,14 +100,13 @@ export function prBody({ task, claim, commit, test, marker, app }) {
     );
   parts.push(
     '## Implementation (Codex)',
-    quoted(
-      `${summary}\n\nCommands and results\n${commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n') || 'None'}\n\nOpen questions\n${openQuestions.join('\n') || 'None'}`,
-    ),
+    quoted(`${summary}\n\nOpen questions\n${openQuestions.join('\n') || 'None'}`),
+    folded(`Commands and results (${commands.length})`, quoted(commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n') || 'None')),
     '## Review (Claude)',
     `Claude approved commit \`${commit}\` after an independent test rerun passed. Test output and the full evidence are on the Gr8r task.`,
     quoted(`Test command: ${test}\n\n${review.notes}`),
   );
-  if (models) parts.push('## Models', quoted(modelsText(models)));
+  if (models) parts.push(folded('Models', quoted(modelsText(models))));
   parts.push(marker);
   return parts.join('\n\n');
 }
