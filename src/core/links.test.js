@@ -25,3 +25,14 @@ test('resolveLink ignores page routes, unknown keys, archived projects and malfo
   for (const hash of ['', '#inbox', '#task/GR-99', '#project/old', '#project/', '#task/GR-12/extra', '#file/f1'])
     assert.equal(resolveLink(data, hash), null, hash);
 });
+
+const deepLinkData = {
+  tasks: [{ id: 't1', key: 'GR8R-1' }],
+  projects: [{ id: 'p1', key: 'GR8R' }],
+};
+
+for (const hash of ['#task/GR8R-1%E', '#task/%', '#project/%E0%A4%A', '#task/GR8R-1%2']) {
+  test(`resolveLink returns null for malformed encoding in ${hash}`, () => {
+    assert.equal(resolveLink(deepLinkData, hash), null);
+  });
+}

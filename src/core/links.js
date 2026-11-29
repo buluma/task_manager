@@ -10,7 +10,14 @@ export const linkTo = (page, kind, key) => `${page}#${kind}/${encodeURIComponent
 export function resolveLink(data, hash) {
   const m = /^#(task|project)\/([^/]+)$/.exec(hash || '');
   if (!m) return null;
-  const key = decodeURIComponent(m[2]).toLowerCase();
+  let key;
+  try {
+    key = decodeURIComponent(m[2]);
+  } catch (error) {
+    if (error instanceof URIError) return null;
+    throw error;
+  }
+  key = key.toLowerCase();
   if (m[1] === 'task') {
     const t = data.tasks.find(x => x.key.toLowerCase() === key);
     return t ? { task: t.id } : null;
