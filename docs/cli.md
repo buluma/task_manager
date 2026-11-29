@@ -117,6 +117,8 @@ Register an agent once with `gr8r agent add NAME`, then put `--as NAME` on any c
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `agent add NAME`                                          | register an agent                                                                                                     |
 | `agent list`                                              | list agents                                                                                                           |
+| `runner [status]`                                         | the agent runner's pause: `running`, `pausing`, `paused` or `resuming`                                                |
+| `runner pause\|resume`                                    | pause the runner at its next stage boundary (it claims nothing new), or let it continue                               |
 | `notify TEXT [--task KEY] [--snippet TEXT] [--type TYPE]` | raise an Inbox item (use it with `--as`); `TYPE` is `needs`, `comment` (the default), `update`, `mention` or `assign` |
 | `inbox [--unread]`                                        | list Inbox items, newest first                                                                                        |
 | `inbox read\|unread ID`                                   | mark one item                                                                                                         |

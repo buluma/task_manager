@@ -47,6 +47,7 @@ gr8r attach KEY FILE [TEXT]   # uploads a png/jpeg/gif/webp (max 5 MB) and comme
 gr8r file get URL [-o PATH]   # downloads an attached image (a /files/... path or URL from a comment); never overwrites
 gr8r file prune [--apply]     # lists images nothing points to (7+ days old, in no backup); --apply deletes them
 gr8r agent add NAME           gr8r agent list                    # agents are members with agent: true
+gr8r runner [status]          gr8r runner pause|resume           # workspace-wide runner pause (also in Settings → Access & automations)
 gr8r notify TEXT [--task KEY] [--snippet TEXT] [--type needs|comment|update|mention|assign] --as NAME
 gr8r inbox [--unread]         gr8r inbox read|unread ID
 gr8r projects [--archived]    gr8r project show|add|set|rm|restore ...   (rm --purge deletes for good)
@@ -133,6 +134,7 @@ Errors come back as `{ "error": "..." }` with a 400, 404, 409 or 401 status. A 4
 
 The optional agent runner uses the `gr8r-runner.timer` systemd user timer and a separate checkout at `~/.local/share/gr8r-runner`. The service reads `~/.gr8r/runner/runner.env` (mode 600) and logs to the user journal (`journalctl --user -u gr8r-runner.service`). It publishes only to the repositories listed in `GR8R_RUNNER_GITHUB_REPO` (comma-separated); keep its fine-grained publishing token scoped to exactly those repositories and separate from the server's `GR8R_GITHUB_TOKEN`.
 
+- To stop the runner taking work, for example at a usage limit, use `gr8r runner pause` (or the button in Settings → Access & automations) rather than systemd: it finishes and saves the stage it is on, claims nothing new, and continues from saved progress after `gr8r runner resume`. `gr8r runner` shows `pausing` until it has stopped and `paused` after.
 - Start one tick with `systemctl --user start gr8r-runner.service`, or enable the one-minute schedule with `systemctl --user enable --now gr8r-runner.timer` once the pilot is configured.
 - Pause scheduling (for a deploy) with `systemctl --user stop gr8r-runner.timer` and resume with `systemctl --user start gr8r-runner.timer`. Never pause with `disable`: the units are linked into the runner checkout, and `disable` deletes the link. If that happens, restore it with `systemctl --user enable --now ~/.local/share/gr8r-runner/runner/systemd/gr8r-runner.timer`. For rollback, keep the timer stopped, let the active tick finish or stop it and its workers with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`, deploy the previous verified runner revision, then reload systemd. Keep the claim store and logs. See [docs/runner.md](../../docs/runner.md) for setup and verification.
 

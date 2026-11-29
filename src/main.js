@@ -57,7 +57,7 @@ import { rollNow } from './actions/cycles.js';
 import { S, D, adoptState, canSee, proj } from './core/store.js';
 import { resolveLink } from './core/links.js';
 import { watchRemote } from './core/sync.js';
-import { A } from './actions/actions.js';
+import { A, runnerPauseRejected, runnerPauseSaved } from './actions/actions.js';
 import { ROUTE_NAMES, render, go } from './shell/render.js';
 import { toast } from './ui/toast.js';
 
@@ -99,6 +99,8 @@ window.addEventListener('gr8r:conflict', () =>
   toast('Changed on another device. Reload to get the latest.', { kind: 'err', action: 'Reload', onAction: () => location.reload(), ms: 600000 }),
 );
 window.addEventListener('gr8r:rejected', ({ detail: { error } }) => toast(`Save rejected. ${error}`, { kind: 'err', ms: 600000 }));
+window.addEventListener('gr8r:rejected', ({ detail: { error } }) => runnerPauseRejected(error));
+window.addEventListener('gr8r:saved', runnerPauseSaved);
 
 const idle = () => !S.ui.modals.length && !S.ui.composer && !S.ui.editCell && !S.ui.pop && !document.activeElement?.matches('input,textarea,[contenteditable]');
 

@@ -46,6 +46,8 @@ const HELP = `usage: gr8r <command> [options]   (server: $GR8R_URL, default http
   inbox [--unread]               list Inbox items      inbox read|unread ID   mark one
   agent add NAME                 register an agent, so its writes show under its own name
   agent list
+  runner [status]                the agent runner's pause: running, pausing, paused or resuming
+  runner pause|resume            stop the runner at its next stage boundary (it claims nothing new), or let it continue
   members                        member add EMAIL... [--role Admin|Member|Guest] [--team T]
   member set ID|EMAIL [--name N] [--title T] [--role R] [--team T|none]      member rm ID|EMAIL
   teams                          team add NAME [--desc TEXT] [--icon I] [--color C] [--member ID ...]
@@ -421,6 +423,19 @@ async function main(argv) {
         return out(agent, `added agent ${agent.name}  ${agent.id}`);
       }
       throw new CliError(`agent needs: add NAME | list\n\n${HELP}`);
+    }
+    case 'runner': {
+      const [sub = 'status', ...args] = rest;
+      const line = r => `${r.status}${r.pausedAt ? `  (${r.paused ? 'paused' : 'resumed'} ${new Date(r.pausedAt).toISOString()} by ${r.pausedBy})` : ''}`;
+      if (sub === 'status' && !args.length) {
+        const { runner } = await api('GET', '/api/runner');
+        return out(runner, line(runner));
+      }
+      if ((sub === 'pause' || sub === 'resume') && !args.length) {
+        const { runner } = await api('PATCH', '/api/runner', { paused: sub === 'pause' });
+        return out(runner, line(runner));
+      }
+      throw new CliError(`runner needs: status | pause | resume\n\n${HELP}`);
     }
     case 'projects': {
       const pq = new URLSearchParams();

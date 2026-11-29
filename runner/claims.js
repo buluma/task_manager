@@ -309,12 +309,16 @@ const CHAIN_BUDGET_MS = 30 * 60_000;
 // next timer, and restart recovery is unchanged because every stage is still saved before the next one starts. Stop when nothing
 // moved (a worker still running, a failed attempt whose retries should wait for later ticks, or a stage that is not configured),
 // when the run is over, or once the budget is spent, so a tick, and a deploy waiting for it, stays bounded. `input` is called
-// before each stage so the stage sees the workspace as the previous one left it.
+// before each stage so the stage sees the workspace as the previous one left it. When it returns `{ paused: true }` (the
+// workspace-wide pause, src/core/runner.js) the tick stops there: nothing is claimed and no stage starts, a stage that
+// already ran has been saved, and the active claim, returned as is, continues once the pause is lifted.
 export async function runClaimStages(file, input, { budgetMs = CHAIN_BUDGET_MS, now = Date.now } = {}) {
   const started = now();
   for (;;) {
     const [, before] = activeClaim(await readClaims(file)) ?? [];
-    const claim = await runClaimTick(file, await input());
+    const next = await input();
+    if (next.paused) return before ?? null;
+    const claim = await runClaimTick(file, next);
     if (!claim || final(claim)) return claim;
     const moved = !before || claim.runId !== before.runId || claim.phase !== before.phase || claim.reviewRound !== before.reviewRound;
     if (!moved || now() - started >= budgetMs) return claim;

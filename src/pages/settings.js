@@ -8,6 +8,7 @@ import { av, pIcon, prIcon } from '../ui/helpers.js';
 import { LABEL_COLORS, PRIOS, sameLabel } from '../core/constants.js';
 import { labelList } from '../core/labels.js';
 import { MAX_WEIGHT } from '../core/priorities.js';
+import { runnerPaused, runnerStatus } from '../core/runner.js';
 import { accessPanel, teamsGrid } from './members.js';
 import { page404 } from './errors.js';
 import { SHORTCUTS } from '../overlays/modals.js';
@@ -41,6 +42,26 @@ export const SET_NAV = [
     ],
   ],
 ];
+const RUNNER_LOOK = {
+  running: ['Running', 'circle-play', 'The runner picks up agent-ready tasks.'],
+  pausing: ['Pausing', 'loader', 'The runner finishes the stage it is on, saves it, then stops. It starts nothing new.'],
+  paused: ['Paused', 'circle-pause', 'The runner has stopped at a stage boundary and claims nothing. Saved progress continues when you resume.'],
+  resuming: ['Resuming', 'loader', 'The runner continues on its next tick, within a minute.'],
+};
+// The workspace-wide pause (src/core/runner.js): the confirmed state, and the request still being saved, if any.
+function runnerPanel() {
+  const [label, icon, hint] = RUNNER_LOOK[runnerStatus(D())];
+  const pending = S.ui.runnerSave;
+  const paused = runnerPaused(D());
+  const button = `<button class="btn btn-secondary btn-sm" data-a="runnerPause" data-v="${paused ? 'resume' : 'pause'}" ${pending?.state === 'saving' ? 'disabled' : ''}>${ic(paused ? 'play' : 'pause', 13)}${paused ? 'Resume runner' : 'Pause runner'}</button>`;
+  const note =
+    pending?.state === 'saving'
+      ? '<span class="faint" role="status">Saving…</span>'
+      : pending?.state === 'error'
+        ? `<span class="err" role="alert">${ic('circle-alert', 12)}Not saved: ${esc(pending.error)}</span>`
+        : '';
+  return srow(`<span class="row" style="gap:6px" role="status">${ic(icon, 14)}${label}</span>`, hint, `${note}${button}`);
+}
 export function srow(t, d, ctl) {
   return `<div class="srow"><div><div class="t">${t}</div>${d ? `<div class="d">${d}</div>` : ''}</div><div class="row">${ctl}</div></div>`;
 }
@@ -228,7 +249,10 @@ export function settingsBody(sec, title) {
       );
     }
     case 'permissions':
-      return H('Who works in this workspace and how automation acts.') + `<div class="sblock"><div style="margin-top:12px">${accessPanel()}</div></div>`;
+      return (
+        H('Who works in this workspace and how automation acts.') +
+        `<div class="sblock" style="margin-top:0"><h2>Agent runner</h2>${runnerPanel()}</div><div class="sblock"><div style="margin-top:12px">${accessPanel()}</div></div>`
+      );
     case 'profile': {
       const err = S.ui.errors.pname2;
       return (

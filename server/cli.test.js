@@ -516,3 +516,15 @@ test('list --moved lists the tasks moved to closed.json, with the usual filters'
   assert.match((await run(['list', '--moved', '--status', 'cancelled'])).stdout, /no tasks/);
   assert.match((await run(['show', 'GR-9'])).stdout, /shipped long ago/);
 });
+
+test('runner status, pause and resume', async () => {
+  assert.equal((await run(['runner'])).stdout.trim(), 'running');
+  const paused = await run(['runner', 'pause']);
+  assert.equal(paused.code, 0, paused.stderr);
+  assert.equal(paused.stdout.trim(), `pausing  (paused ${NOW.toISOString()} by m1)`);
+  assert.equal(JSON.parse((await run(['runner', 'status', '--json'])).stdout).paused, true);
+  assert.match((await run(['runner', 'resume'])).stdout, /^running {2}\(resumed /);
+  const bad = await run(['runner', 'stop']);
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.stderr, /runner needs: status \| pause \| resume/);
+});

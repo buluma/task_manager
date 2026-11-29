@@ -176,3 +176,22 @@ test('workspace storage refuses invalid project notes and unsafe document links'
     assert.throws(() => normalizeState(state), /project.notes/);
   }
 });
+
+test('the runner pause is optional, and a malformed one is rejected', () => {
+  assert.equal(normalizeState(legacy()).data.runner, undefined);
+  const paused = legacy();
+  paused.data.runner = { paused: true, pausedAt: 1, pausedBy: 'm1', state: 'paused', reportedAt: 2 };
+  assert.deepEqual(normalizeState(paused).data.runner, paused.data.runner);
+  for (const [runner, path] of [
+    ['yes', /data\.runner/],
+    [{ paused: 'yes' }, /data\.runner\.paused/],
+    [{ state: 'pausing' }, /data\.runner\.state/],
+    [{ pausedAt: 'now' }, /data\.runner\.pausedAt/],
+    [{ reportedAt: 1.5 }, /data\.runner\.reportedAt/],
+    [{ pausedBy: 7 }, /data\.runner\.pausedBy/],
+  ]) {
+    const state = legacy();
+    state.data.runner = runner;
+    assert.throws(() => normalizeState(state), path, JSON.stringify(runner));
+  }
+});
