@@ -62,6 +62,38 @@ test('archiving a board column archives and logs each of its tasks, as archiving
   ]);
 });
 
+for (const [name, filters, q, includesAll] of [
+  ['a label filter', [{ f: 'labels', op: 'is', v: ['bug'] }], '', false],
+  ['a search query', [], 'vis', false],
+  ['no filter or search', [], '', true],
+]) {
+  test(`board column bulk actions respect the displayed cards with ${name}`, async () => {
+    const { viewOf } = await import('../src/shell/view-engine.js');
+    const key = 'p:p1';
+    const t = (id, status, label) => ({ id, key: id.toUpperCase(), project: 'p1', title: id, status, subtasks: [], deps: [], labels: [label], order: 1 });
+    const vis1 = t('vis1', 'todo', 'bug');
+    const hid1 = t('hid1', 'todo', 'docs');
+    const vis2 = t('vis2', 'done', 'bug');
+    const hid2 = t('hid2', 'done', 'docs');
+    S.data = { ...emptyWorkspace(), tasks: [vis1, hid1, vis2, hid2] };
+    const view = viewOf(key);
+    const previous = { filters: view.filters, q: view.q };
+    Object.assign(view, { filters, q });
+    try {
+      S.ui.pop = { key };
+      app.A.colArchive({ dataset: { id: 'done' } });
+      S.ui.pop = { key };
+      app.A.colDoneAll({ dataset: { id: 'todo' } });
+      assert.deepEqual(
+        { statuses: [vis1.status, hid1.status], archived: [!!vis2.archived, !!hid2.archived] },
+        { statuses: ['done', includesAll ? 'done' : 'todo'], archived: [true, includesAll] },
+      );
+    } finally {
+      Object.assign(view, previous);
+    }
+  });
+}
+
 test('Copy link copies a link to this server that opens the task or project', async () => {
   let copied;
   Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async s => (copied = s) }, configurable: true });

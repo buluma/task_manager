@@ -43,7 +43,7 @@ import { tasksView } from '../pages/tasks.js';
 import { projectListView } from '../pages/project.js';
 import { myTasksView } from '../pages/my-tasks.js';
 import { cyclesView } from '../pages/cycles.js';
-import { viewOf } from '../shell/view-engine.js';
+import { applyView, viewOf } from '../shell/view-engine.js';
 import { TEMPLATES, closeModal, openModal } from '../overlays/modals.js';
 import { closePop, openPop, tgt } from '../overlays/popovers.js';
 
@@ -1146,7 +1146,7 @@ A.colAdd = el => {
 };
 export function colTasks(key, st) {
   const pid = projectFromKey(key);
-  return (pid ? tasksOf(pid) : allTasks()).filter(t => t.status === st);
+  return applyView(pid ? tasksOf(pid) : allTasks(), viewOf(key)).filter(t => t.status === st);
 }
 A.colDoneAll = el => {
   const ts = colTasks(S.ui.pop.key, el.dataset.id);
