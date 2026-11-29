@@ -181,9 +181,11 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
       t1: { runId: 'run-1', phase: 'briefed', pending: null, startedAt: 1, pid: null, prepared: true, worktree: null, reviewRound: 0 },
     }),
   );
+  const notices = [];
   const tick = runClaimTick(files.claims, {
     tasks: [task],
     stages: { implementing: { start: (_claim, checkpoint) => runCodex({ worktree, codexBin: worker, brief: 'fixture', checkpoint }) } },
+    notify: notice => notices.push(notice),
   });
   const outcome = tick.catch(error => error);
   let firstLog;
@@ -196,17 +198,21 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
     await delay(10);
   }
   assert.match(firstLog, /\[Codex output truncated\]/);
+  const output = await status(files);
+  assert.ok(output.includes(`Log: ${files.log}`));
+  assert.doesNotMatch(output, /Codex output truncated/);
   const before = (await readClaims(files.claims)).t1.activityAt;
   const releaseAt = Date.now();
   await delay(20);
   await writeFile(release, '');
-  assert.match((await outcome).message, /exited with 3/);
+  const finished = await outcome;
+  assert.equal(finished.phase, 'failed');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].snippet, /exited with 3/);
+  assert.ok(notices[0].snippet.endsWith(files.log));
   const { activityAt } = (await readClaims(files.claims)).t1;
   assert.ok(activityAt > before && activityAt > releaseAt);
   assert.equal(await readFile(files.log, 'utf8'), firstLog);
-  const output = await status(files);
-  assert.ok(output.includes(`Log: ${files.log}`));
-  assert.doesNotMatch(output, /Codex output truncated/);
 });
 
 test('steady worker output saves activity at most once per interval and saves the last activity on exit', { timeout: 10_000 }, async t => {
