@@ -6,6 +6,12 @@ import { av, closedCls, prIcon, stIcon } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 import { applyView, viewOf, viewToolbar } from '../shell/view-engine.js';
 
+const overflowByCalendar = new Map();
+
+export function calendarOverflowItems(key, date) {
+  return overflowByCalendar.get(key)?.get(date) ?? [];
+}
+
 export function startOfWeek(d) {
   const x = sod(d);
   const ws = S.prefs.weekStart;
@@ -13,6 +19,9 @@ export function startOfWeek(d) {
   return addD(x, -diff);
 }
 export function calendarHtml(ts, opt = {}) {
+  const key = opt.key || '';
+  const overflow = new Map();
+  overflowByCalendar.set(key, overflow);
   const cur = parse(S.ui.calDate);
   const mode = S.ui.calMode;
   const evs = opt.events ? eventsHere().filter(e => !opt.project || e.project === opt.project) : [];
@@ -39,12 +48,13 @@ export function calendarHtml(ts, opt = {}) {
         .map(d => {
           const ds = iso(d);
           const items = itemsOn(ds);
+          if (items.length > 3) overflow.set(ds, items);
           const today = diffD(d, TODAY) === 0;
           return `<div class="cday ${d.getMonth() !== cur.getMonth() ? 'out' : ''} ${today ? 'today' : ''}" data-drop-day="${ds}">
           <span class="dn" ${today ? 'aria-current="date"' : ''}>${d.getDate()}</span>
           <button class="ibtn ibtn-xs add" data-a="newTask" data-due="${ds}" ${opt.project ? `data-project="${opt.project}"` : ''} aria-label="Add task on ${fmtDate(ds)}">${ic('plus', 13)}</button>
           ${items.slice(0, 3).map(chip).join('')}
-          ${items.length > 3 ? `<button class="cmore" data-a="pop" data-pop="daylist" data-date="${ds}" data-key="${opt.key || ''}">+${items.length - 3} more</button>` : ''}
+          ${items.length > 3 ? `<button class="cmore" data-a="pop" data-pop="daylist" data-date="${ds}" data-key="${key}">+${items.length - 3} more</button>` : ''}
         </div>`;
         })
         .join('')}</div>`;

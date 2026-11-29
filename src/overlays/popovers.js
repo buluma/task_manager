@@ -4,13 +4,13 @@ import { ic } from '../core/icons.js';
 import { PRIOS, PSTAT, STATUSES, labelOptions, sameLabel } from '../core/constants.js';
 import { RECUR_DAYS } from '../core/recur.js';
 import { depCandidates } from '../core/deps.js';
-import { D, S, allTasks, canSee, eventsHere, me, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
+import { D, S, canSee, me, mem, pColor, proj, task, visibleProjects } from '../core/store.js';
 import { WORKSPACES } from '../core/workspaces.js';
 import { av, avStack, prIcon, stIcon } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { FIELDS, viewOf } from '../shell/view-engine.js';
 import { TCOLS } from '../views/table.js';
-import { startOfWeek } from '../views/calendar.js';
+import { calendarOverflowItems, startOfWeek } from '../views/calendar.js';
 import { ctxMenu } from './context-menu.js';
 
 export function openPop(el, extra = {}) {
@@ -326,21 +326,14 @@ export function popHtml(p) {
     }
     case 'daylist': {
       const ds = p.date;
-      const evs = eventsHere().filter(e => e.date === ds);
-      const ts = allTasks().filter(x => x.due === ds);
       inner =
         `<div class="mh">${fmtDate(ds, true)}</div>` +
-        evs
-          .map(
-            e =>
-              `<button class="mi" data-a="go" data-r="project" data-id="${e.project}" data-tab="calendar">${ic('clock', 14)}${esc(e.title)}<span class="r">${e.time}</span></button>`,
-          )
-          .join('') +
-        ts
-          .map(
-            x =>
-              `<button class="mi" data-a="openTask" data-id="${x.id}">${stIcon(x.status)}<span class="trunc">${esc(x.title)}</span><span class="r">${av(x.assignee, 'sm', false)}</span></button>`,
-          )
+        calendarOverflowItems(p.key, ds)
+          .map(({ ev, t }) => {
+            if (ev)
+              return `<button class="mi" data-a="go" data-r="project" data-id="${ev.project}" data-tab="calendar">${ic('clock', 14)}${esc(ev.title)}<span class="r">${ev.time}</span></button>`;
+            return `<button class="mi" data-a="openTask" data-id="${t.id}">${stIcon(t.status)}<span class="trunc">${esc(t.title)}</span><span class="r">${av(t.assignee, 'sm', false)}</span></button>`;
+          })
           .join('');
       style = 'width:280px';
       break;
