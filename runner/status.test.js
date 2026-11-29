@@ -43,7 +43,9 @@ async function snapshot({ claims, state, dir, lock }) {
   ]);
 }
 
-async function status(files, command = 'status') {
+// `unchanged: false` is for a status call made while a live tick is still saving the claim; the other tests check that
+// status itself writes nothing.
+async function status(files, command = 'status', { unchanged = true } = {}) {
   const before = await snapshot(files);
   try {
     const { stdout, stderr } = await exec(process.execPath, [cli.pathname, command], {
@@ -52,7 +54,7 @@ async function status(files, command = 'status') {
     assert.equal(stderr, '');
     return stdout;
   } finally {
-    assert.deepEqual(await snapshot(files), before);
+    if (unchanged) assert.deepEqual(await snapshot(files), before);
   }
 }
 
@@ -198,7 +200,8 @@ process.stdout.write(Buffer.alloc(1024 * 1024, 'x'), () => {
     await delay(10);
   }
   assert.match(firstLog, /\[Codex output truncated\]/);
-  const output = await status(files);
+  // The worker is still running here, and its tick saves activity while status reads.
+  const output = await status(files, 'status', { unchanged: false });
   assert.ok(output.includes(`Log: ${files.log}`));
   assert.doesNotMatch(output, /Codex output truncated/);
   const before = (await readClaims(files.claims)).t1.activityAt;
