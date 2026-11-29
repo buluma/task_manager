@@ -163,6 +163,43 @@ test('a cycle roll made by both the tab and the server is counted once', async (
   assert.equal(state.data.tasks[1].title, 'edited in the tab');
 });
 
+const memberRemovalBase = ws([task('t1', { assignee: null }), task('t2', { title: 'old title' })], {
+  me: 'm1',
+  members: [
+    { id: 'm1', name: 'One' },
+    { id: 'm2', name: 'Two' },
+  ],
+  projects: [{ id: 'p1', key: 'GR', name: 'Tasks', seq: 2, members: ['m1'] }],
+});
+
+test('an assignee added concurrently with member removal is cleared and reported', () => {
+  const mine = copy(memberRemovalBase);
+  const theirs = copy(memberRemovalBase);
+  mine.data.tasks[0].assignee = 'm2';
+  mine.data.tasks[1].title = 'new title';
+  theirs.data.members.pop();
+
+  const { state: merged, conflicts } = mergeState(memberRemovalBase, mine, theirs);
+  assert.equal(merged.data.tasks[0].assignee, null);
+  assert.deepEqual(conflicts, [['data', 'tasks', 't1', 'assignee']]);
+  assert.doesNotThrow(() => normalizeState(structuredClone(merged)));
+  assert.equal(merged.data.tasks[1].title, 'new title');
+});
+
+test('a project member added concurrently with member removal is dropped and reported', () => {
+  const mine = copy(memberRemovalBase);
+  const theirs = copy(memberRemovalBase);
+  mine.data.projects[0].members = ['m1', 'm2'];
+  mine.data.tasks[1].title = 'new title';
+  theirs.data.members.pop();
+
+  const { state: merged, conflicts } = mergeState(memberRemovalBase, mine, theirs);
+  assert.deepEqual(merged.data.projects[0].members, ['m1']);
+  assert.deepEqual(conflicts, [['data', 'projects', 'p1', 'members', 'm2']]);
+  assert.doesNotThrow(() => normalizeState(structuredClone(merged)));
+  assert.equal(merged.data.tasks[1].title, 'new title');
+});
+
 function moveSeed(tasks) {
   return normalizeState(
     ws(tasks, {

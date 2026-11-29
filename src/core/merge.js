@@ -113,10 +113,30 @@ function rekey(data, base, mine, theirs, conflicts) {
   return conflicts.filter(c => !(c[0] === 'data' && c[1] === 'projects' && c[3] === 'seq' && c.length === 4));
 }
 
+function reconcileMembers(data, conflicts) {
+  if (!Array.isArray(data?.members)) return;
+  const memberIds = new Set(data.members.map(member => member.id));
+  for (const task of data.tasks || []) {
+    if (task.assignee == null || memberIds.has(task.assignee)) continue;
+    task.assignee = null;
+    conflicts.push(['data', 'tasks', task.id, 'assignee']);
+  }
+  for (const project of data.projects || []) {
+    if (!Array.isArray(project.members)) continue;
+    project.members = project.members.filter(id => {
+      if (memberIds.has(id)) return true;
+      conflicts.push(['data', 'projects', project.id, 'members', id]);
+      return false;
+    });
+  }
+}
+
 export function mergeState(base, mine, theirs) {
-  const conflicts = [];
-  const state = merge3(base, mine, theirs, [], conflicts);
-  return { state, conflicts: rekey(state?.data, base?.data, mine?.data, theirs?.data, conflicts) };
+  const mergeConflicts = [];
+  const state = merge3(base, mine, theirs, [], mergeConflicts);
+  const conflicts = rekey(state?.data, base?.data, mine?.data, theirs?.data, mergeConflicts);
+  reconcileMembers(state?.data, conflicts);
+  return { state, conflicts };
 }
 
 /* Treat the action's result as the common ancestor, so the change from after to before is the inverse.
