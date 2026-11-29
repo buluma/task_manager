@@ -185,3 +185,42 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
     },
   };
 }
+
+// GR8R_RUNNER_GITHUB_REPO lists the allowlisted repositories the runner may publish to, separated by commas.
+// The one publishing token must be scoped to exactly these repositories.
+export function publishRepos(value, config) {
+  const allowlisted = new Set(Object.values(config).map(entry => entry.repo.toLowerCase()));
+  const repos = [];
+  for (const repo of String(value ?? '')
+    .split(',')
+    .map(repo => repo.trim())
+    .filter(Boolean)) {
+    if (!validPublishRepo(repo)) throw new Error(`GR8R_RUNNER_GITHUB_REPO has an invalid repository: ${repo}`);
+    if (!allowlisted.has(repo.toLowerCase())) throw new Error(`Publishing to ${repo} requires it in the runner allowlist`);
+    if (!repos.includes(repo.toLowerCase())) repos.push(repo.toLowerCase());
+  }
+  return repos;
+}
+
+// Each claim publishes through the stages for its own repository. An allowlisted repository that is not listed
+// for publishing stops after Claude's approval, so the owner can publish it by hand.
+export function createPublishRouter({ repos, create = createPublishStages, ...options }) {
+  const byRepo = new Map(repos.map(repo => [repo.toLowerCase(), create({ ...options, repo })]));
+  const stagesFor = claim => byRepo.get(String(claim.routing?.repo).toLowerCase());
+  return {
+    published: {
+      retryLimit: 3,
+      start(claim, checkpoint, task) {
+        const stages = stagesFor(claim);
+        if (stages) return stages.published.start(claim, checkpoint, task);
+        return {
+          runnerFailure: `Claude approved commit \`${claim.implementation?.commit}\`, but publishing is not enabled for ${claim.routing?.repo}. Add it to GR8R_RUNNER_GITHUB_REPO and the publishing token, or push the approved commit yourself.`,
+        };
+      },
+    },
+    done: {
+      retryLimit: 3,
+      start: (claim, checkpoint, task) => (stagesFor(claim) ?? byRepo.values().next().value).done.start(claim, checkpoint, task),
+    },
+  };
+}

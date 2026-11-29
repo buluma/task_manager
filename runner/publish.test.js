@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { markdownToHtml } from '../src/core/markdown.js';
 import { createApp } from '../server/app.js';
 import { runClaimTick, writeClaims } from './claims.js';
-import { createPublishStages } from './publish.js';
+import { createPublishRouter, createPublishStages, publishRepos } from './publish.js';
 
 const git = promisify(execFile);
 
@@ -227,4 +227,37 @@ test('publishing refuses changes to .github even if a later commit removes them'
     fetchGitHub: () => assert.fail('GitHub called for a restricted change'),
   });
   assert.match((await stages.published.start(claim, null, task)).runnerFailure, /\.github/);
+});
+
+test('GR8R_RUNNER_GITHUB_REPO takes one or more allowlisted repositories, separated by commas', () => {
+  const config = { GR8R: { repo: 'buluma/task_manager' }, OWA: { repo: 'buluma/openWA' }, RC: { repo: 'buluma/rollcall' } };
+  assert.deepEqual(publishRepos('buluma/task_manager', config), ['buluma/task_manager']);
+  assert.deepEqual(publishRepos(' buluma/task_manager, Buluma/OpenWA ,,buluma/openwa', config), ['buluma/task_manager', 'buluma/openwa']);
+  assert.deepEqual(publishRepos(undefined, config), []);
+  assert.throws(() => publishRepos('buluma/task_manager,not a repo', config), /not a repo/);
+  assert.throws(() => publishRepos('buluma/task_manager,buluma/converge', config), /buluma\/converge.*allowlist/);
+});
+
+test('publishing is routed by the claim repository, and an allowlisted repository that is not published stops with its own reason', async () => {
+  const calls = [];
+  const create = ({ repo }) => ({
+    published: { retryLimit: 3, start: async claim => (calls.push(['published', repo, claim.runId]), { publication: { repo } }) },
+    done: { retryLimit: 3, start: async claim => (calls.push(['done', repo, claim.runId]), { worktree: null }) },
+  });
+  const stages = createPublishRouter({ repos: ['buluma/task_manager', 'buluma/openwa'], create });
+  const claim = (repo, runId) => ({ runId, routing: { repo }, implementation: { commit: 'c'.repeat(40) } });
+  assert.deepEqual(await stages.published.start(claim('buluma/openWA', 'run-1')), { publication: { repo: 'buluma/openwa' } });
+  assert.deepEqual(await stages.published.start(claim('buluma/task_manager', 'run-2')), { publication: { repo: 'buluma/task_manager' } });
+  await stages.done.start(claim('buluma/openWA', 'run-1'));
+  assert.deepEqual(calls, [
+    ['published', 'buluma/openwa', 'run-1'],
+    ['published', 'buluma/task_manager', 'run-2'],
+    ['done', 'buluma/openwa', 'run-1'],
+  ]);
+  const unpublished = await stages.published.start(claim('buluma/rollcall', 'run-3'));
+  assert.match(unpublished.runnerFailure, /approved commit `c{40}`/);
+  assert.match(unpublished.runnerFailure, /buluma\/rollcall/);
+  assert.match(unpublished.runnerFailure, /GR8R_RUNNER_GITHUB_REPO/);
+  assert.equal(stages.published.retryLimit, 3);
+  assert.equal(stages.done.retryLimit, 3);
 });
