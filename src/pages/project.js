@@ -27,30 +27,50 @@ export const PTABS = [
   ['activity', 'Activity', 'activity'],
 ];
 
+function projectTaskView(p, tab, views) {
+  let key = 'p:' + p.id;
+  let type = tab;
+  if (tab.startsWith('v:')) {
+    const sv = views.find(v => 'v:' + v.id === tab);
+    if (!sv) return null;
+    key = 'sv:' + sv.id;
+    if (!S.views[key]) {
+      viewOf(key);
+      S.views[key].filters = JSON.parse(JSON.stringify(sv.filters));
+    }
+    type = sv.type;
+  }
+  const v = viewOf(key);
+  const ts = applyView(tasksOf(p.id), v);
+  const groups = type === 'list' ? groupTasks(ts, v.group) : null;
+  return { key, type, ts, groups };
+}
+
+export function projectListView() {
+  const p = proj(S.ui.params.id);
+  const tab = S.ui.params.tab || 'board';
+  if (!p || !canSee(p) || (tab !== 'list' && !tab.startsWith('v:'))) return null;
+  return projectTaskView(
+    p,
+    tab,
+    D().savedViews.filter(v => v.project === p.id),
+  );
+}
+
 export function pageProject() {
   const p = proj(S.ui.params.id);
   if (!p) return page404();
   if (!canSee(p)) return stateDenied(p);
   const tab = S.ui.params.tab || 'board';
   const views = D().savedViews.filter(v => v.project === p.id);
-  let body = '';
-  const key = 'p:' + p.id;
-  const ts = tasksOf(p.id);
-  if (tab.startsWith('v:')) {
-    const sv = views.find(v => 'v:' + v.id === tab);
-    if (!sv) body = page404();
-    else {
-      const k = 'sv:' + sv.id;
-      if (!S.views[k]) {
-        viewOf(k);
-        S.views[k].filters = JSON.parse(JSON.stringify(sv.filters));
-      }
-      body = taskViewBody(sv.type, applyView(ts, viewOf(k)), k, p);
-    }
-  } else if (tab === 'overview') body = projOverview(p);
+  let body;
+  if (tab === 'overview') body = projOverview(p);
   else if (tab === 'notes') body = projNotes(p);
   else if (tab === 'activity') body = projActivity(p);
-  else body = taskViewBody(tab, applyView(ts, viewOf(key)), key, p);
+  else {
+    const view = projectTaskView(p, tab, views);
+    body = view ? taskViewBody(view, p) : page404();
+  }
 
   return `<div class="page flush">
     <div class="proj-h">
@@ -77,8 +97,7 @@ export function pageProject() {
     <div class="pbody${S.ui.fx.tab ? ' fx-tab' : ''}">${body}</div>
   </div>`;
 }
-export function taskViewBody(type, ts, key, p) {
-  const v = viewOf(key);
+function taskViewBody({ type, ts, key, groups }, p) {
   const addBtn = `<button class="btn btn-primary btn-sm" data-a="newTask" data-project="${p.id}">${ic('plus', 13)}New task</button>`;
   const noTasks = !tasksOf(p.id).length;
   const emptyAll = empty(
@@ -97,7 +116,7 @@ export function taskViewBody(type, ts, key, p) {
   if (type === 'list')
     return (
       viewToolbar(key, { right: addBtn }) +
-      `<div class="list-wrap">${noTasks ? emptyAll : !ts.length ? emptyFilter : listHtml(groupTasks(ts, v.group), key, { project: p.id })}</div>`
+      `<div class="list-wrap">${noTasks ? emptyAll : !ts.length ? emptyFilter : listHtml(groups, key, { project: p.id })}</div>`
     );
   if (type === 'table') return viewToolbar(key, { cols: true, right: addBtn }) + (noTasks ? emptyAll : tableHtml(ts, key, p));
   if (type === 'calendar') return viewToolbar(key, { group: false, right: addBtn }) + calendarHtml(ts, { key, project: p.id, events: true });
