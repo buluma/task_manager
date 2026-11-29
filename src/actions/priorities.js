@@ -7,7 +7,7 @@ import { ScaleError, addLevel, patchLevel, removeLevel } from '../core/prioritie
 import { D } from '../core/store.js';
 import { mutate, toast } from '../ui/toast.js';
 import { render } from '../shell/render.js';
-import { A, BLUR, IN, confirmDlg, restore, snapshot } from './actions.js';
+import { A, BLUR, IN, confirmDlg, snapshot, undoToast } from './actions.js';
 
 /* Runs one scale change as a single saved mutation. A rule violation becomes a toast and the screen
    re-renders so inputs show the stored values again. */
@@ -50,7 +50,7 @@ A.delPriority = el => {
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (edit(() => removeLevel(D(), id, 'none', Date.now()))) toast(`Deleted ${p.name}`, { action: 'Undo', onAction: () => restore(snap) });
+      if (edit(() => removeLevel(D(), id, 'none', Date.now()))) undoToast(`Deleted ${p.name}`, snap);
     },
   });
 };

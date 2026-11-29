@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeState } from './merge.js';
+import { mergeState, revertState } from './merge.js';
 
 const task = (id, extra = {}) => ({ id, key: `GR-${id.slice(1)}`, project: 'p1', title: id, status: 'todo', labels: [], ...extra });
 const ws = (tasks, extra = {}) => ({
@@ -147,4 +147,16 @@ test('a cycle roll made by both the tab and the server is counted once', async (
   const t = state.data.tasks[0];
   assert.deepEqual([t.cycle, t.carried, t.past], ['2026-10-12', 1, ['2026-10-05']]);
   assert.equal(state.data.tasks[1].title, 'edited in the tab');
+});
+
+test('Undo restores a deleted project, task and sidebar entry alongside a newly added project', () => {
+  const before = ws([task('t1')]).data;
+  const after = ws([], { projects: [], projOrder: [] }).data;
+  const project = { id: 'p2', key: 'NEW', seq: 0 };
+  const current = { ...after, projects: [project], projOrder: [project.id] };
+
+  const restored = revertState(before, after, current);
+  assert.deepEqual(restored.tasks, before.tasks);
+  assert.deepEqual(restored.projects, [...before.projects, project]);
+  assert.deepEqual(restored.projOrder, ['p1', 'p2']);
 });
