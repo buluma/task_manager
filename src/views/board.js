@@ -2,7 +2,7 @@
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, STATUSES } from '../core/constants.js';
-import { S, commentsOf, pColor, proj } from '../core/store.js';
+import { S, commentsOf, isOpen, pColor, proj } from '../core/store.js';
 import { av, closedCls, dueHtml, lbl, prIcon, progBar, stIcon } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
 import { prLinkOf } from '../core/pr-links.js';
@@ -33,8 +33,9 @@ export function kcard(t, opt = {}) {
 }
 /* `ts` arrive sorted by the view (applyView): newest first by default, or whatever Sort is set to. */
 export function boardHtml(ts, key, opt = {}) {
+  const visibleTasks = S.prefs.showDoneBoard === false ? ts.filter(isOpen) : ts;
   return `<div class="board" data-keep="board:${key}">${STATUSES.map(s => {
-    const col = ts.filter(t => t.status === s.id);
+    const col = visibleTasks.filter(t => t.status === s.id);
     const ck = key + ':' + s.id;
     if (S.ui.collapsedCols[ck])
       return `<div class="bcol collapsed" data-a="toggleCol" data-ck="${ck}" data-drop-col="${s.id}" data-key="${key}" role="button" aria-label="Expand ${s.name}" title="Expand">${stIcon(s.id)}<span class="vname">${s.name}<span class="faint">${col.length}</span></span></div>`;
