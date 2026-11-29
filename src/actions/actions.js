@@ -3,7 +3,7 @@
    ===================================================================== */
 import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core/utils.js';
 import { PR, PSTAT, toggleLabel } from '../core/constants.js';
-import { adoptPriorities } from '../core/priorities.js';
+import { adoptPriorities, defaultPriority } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, editComment, removeComment } from '../core/comments.js';
@@ -500,7 +500,7 @@ A.newTask = el => {
     project: canSee(proj(pid)) ? pid : 'p1',
     status: 'todo',
     assignee: d.assignee || D().me,
-    priority: 'medium',
+    priority: defaultPriority(D(), 'medium'),
     estimate: null,
     ...shown,
     shown,
@@ -1270,7 +1270,7 @@ export function createProject(f, tmplId) {
       title,
       status: i === 0 ? 'todo' : 'backlog',
       assignee: i === 0 ? D().me : null,
-      priority: i === 0 ? 'high' : 'medium',
+      priority: defaultPriority(D(), i === 0 ? 'high' : 'medium'),
       due: dOff(5 + i * 5),
       start: dOff(i * 5),
     }),
