@@ -52,7 +52,7 @@ for (const [name, patch, projectPatch, cfg] of [
     const notices = [];
     const data = { projects: [{ ...project, ...projectPatch }], tasks: [{ ...task, ...patch }, dependency] };
     assert.deepEqual(await queueTasks(data, cfg ?? config, notice => notices.push(notice)), []);
-    assert.equal(notices.length, ['unmarked', 'backlog', 'closed', 'archived', 'dependency open'].includes(name) ? 0 : 1);
+    assert.equal(notices.length, ['unmarked', 'backlog', 'closed', 'archived'].includes(name) ? 0 : 1);
   });
 }
 
@@ -82,4 +82,53 @@ test('escalation is deduplicated after retries, reading the item and a task key 
   assert.equal(data.notifs.length, 1);
   assert.equal(data.notifs[0].read, false);
   assert.match(data.notifs[0].snippet, /runner allowlist/);
+});
+
+test('a ready task waiting on an unfinished dependency tells the owner once, and again when the dependency moves', async () => {
+  const data = {
+    me: 'm1',
+    actor: 'agent-runner',
+    projects: [project],
+    tasks: [
+      { ...task, deps: ['t2'] },
+      { ...dependency, status: 'progress' },
+    ],
+  };
+  const notify = body => createNotification(data, body, 1);
+  assert.deepEqual(await queueTasks(data, config, notify), []);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].type, 'needs');
+  assert.equal(data.notifs[0].dedupeKey, 'runner-waiting');
+  assert.match(data.notifs[0].snippet, /Waiting for OPS-2 \(progress\) before pickup/);
+  data.notifs[0].read = true;
+  await queueTasks(data, config, notify);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].read, true);
+
+  // A PR held in Review, for example on a private repo whose CI cannot run, is the stall this makes visible.
+  data.tasks[1].status = 'review';
+  await queueTasks(data, config, notify);
+  assert.equal(data.notifs.length, 1);
+  assert.equal(data.notifs[0].read, false);
+  assert.match(data.notifs[0].snippet, /OPS-2 \(review\)/);
+
+  data.tasks[1].status = 'done';
+  assert.deepEqual(
+    (await queueTasks(data, config, notify)).map(t => t.key),
+    ['OPS-1'],
+  );
+});
+
+test('a dependency the runner will pick up itself is not reported, but every other open dependency is', async () => {
+  const notices = [];
+  const queuedDependency = { ...dependency, labels: ['agent-ready'] };
+  const archivedDependency = { ...dependency, id: 't3', key: 'OPS-3', status: 'review', archived: true };
+  const waiting = { ...task, deps: ['t2'] };
+  let data = { projects: [project], tasks: [waiting, queuedDependency] };
+  assert.deepEqual(await queueTasks(data, config, notice => notices.push(notice)), [queuedDependency]);
+  assert.deepEqual(notices, []);
+  data = { projects: [project], tasks: [{ ...waiting, deps: ['t2', 't3'] }, queuedDependency, archivedDependency] };
+  await queueTasks(data, config, notice => notices.push(notice));
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].snippet, /^Waiting for OPS-3 \(archived\) before pickup/);
 });

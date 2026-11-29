@@ -53,15 +53,34 @@ function blocker(task, projects, config) {
   return null;
 }
 
+const ready = task => !task.archived && task.status === 'todo' && (task.labels || []).some(label => sameLabel(label, READY_LABEL));
+
 export async function queueTasks(data, config, notify) {
   const projects = new Map(data.projects.map(project => [project.id, project]));
   const tasks = new Map(data.tasks.map(task => [task.id, task]));
   const queue = [];
   for (const task of data.tasks) {
-    if (task.archived || task.status !== 'todo' || !(task.labels || []).some(label => sameLabel(label, READY_LABEL))) continue;
+    if (!ready(task)) continue;
     const dependencies = (task.deps || []).map(id => tasks.get(id));
     const missing = dependencies.some(dependency => !dependency);
-    if (!missing && dependencies.some(dependency => !['done', 'cancelled'].includes(dependency.status))) continue;
+    const open = missing ? [] : dependencies.filter(dependency => !['done', 'cancelled'].includes(dependency.status));
+    if (open.length) {
+      // A dependency the runner will take itself needs no one. Anything else, such as a PR left in Review, stalls this task
+      // until someone acts, so say which dependencies and update the item whenever one of them moves.
+      const waitingOn = open.filter(dependency => dependency.archived || !ready(dependency));
+      if (waitingOn.length) {
+        const list = waitingOn.map(dependency => `${dependency.key} (${dependency.archived ? 'archived' : dependency.status})`).join(', ');
+        const snippet = `Waiting for ${list} before pickup. Finish, merge or cancel ${waitingOn.length > 1 ? 'them' : 'it'}, or remove the dependency.`;
+        await notify({
+          task: task.key,
+          type: 'needs',
+          text: 'Agent pickup is waiting on a dependency',
+          snippet: snippet.slice(0, 500),
+          dedupeKey: 'runner-waiting',
+        });
+      }
+      continue;
+    }
     const snippet = missing ? 'Remove or replace the missing task dependency before pickup.' : blocker(task, projects, config);
     if (!snippet) {
       queue.push(task);
