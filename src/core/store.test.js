@@ -7,7 +7,33 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 globalThis.fetch = () => Promise.reject(new Error('offline'));
 const { SYNC_KEY } = await import('./sync.js');
 const staged = writes => [...writes].find(([key]) => key.startsWith(SYNC_KEY + '.pending.'))?.[1].pending;
-const { S, allTasks, canSee, save, adoptState, DEVICE_PREFS, DEFAULT_PREFS } = await import('./store.js');
+const { S, allTasks, canSee, defaultTaskProjectId, save, adoptState, DEVICE_PREFS, DEFAULT_PREFS } = await import('./store.js');
+
+const starterProject = { id: 'p1' };
+const workProject = { id: 'pw', workspace: 'work', status: 'active' };
+for (const [name, workspace, projects, expected] of [
+  ['eligible Work project', 'work', [starterProject, workProject], 'pw'],
+  ['complete Work project', 'work', [starterProject, { ...workProject, status: 'complete' }], 'p1'],
+  ['empty Work workspace', 'work', [starterProject], 'p1'],
+  ['Personal workspace', 'personal', [workProject, { id: 'personal' }, starterProject], 'personal'],
+  ['missing starter project', 'work', [], 'p1'],
+  [
+    'favorite Work project visible to the current member',
+    'work',
+    [
+      { ...workProject, id: 'private', fav: true, private: true, members: ['someone-else'] },
+      { ...workProject, id: 'archived', fav: true, archived: true },
+      workProject,
+      { ...workProject, id: 'favorite', fav: true, private: true, members: ['me'] },
+    ],
+    'favorite',
+  ],
+]) {
+  test(`defaultTaskProjectId selects the expected project for ${name}`, () => {
+    const data = { projects, projOrder: projects.map(p => p.id), me: 'me' };
+    assert.equal(defaultTaskProjectId(data, workspace), expected);
+  });
+}
 
 test('canSee: a missing project is not visible instead of throwing', () => {
   assert.equal(canSee(undefined), false);

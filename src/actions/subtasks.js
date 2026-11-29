@@ -66,11 +66,13 @@ A.promoteSub = el => {
         labels: [...t.labels],
         desc: s.note ? `<p>${esc(s.note)}</p>` : '',
       });
+      if (!n) return;
       t.subtasks = t.subtasks.filter(x => x !== s);
       logAct('converted a subtask of', t, `into ${n.key}`);
     })
   )
     return;
+  if (!n) return;
   S.ui.subOpen = null;
   render();
   toast(`Converted to ${n.key}`, { action: 'Open', onAction: () => A.openTask({ dataset: { id: n.id } }) });

@@ -24,6 +24,7 @@ import {
   canSee,
   currentCycle,
   commentsOf,
+  defaultTaskProjectId,
   isOpen,
   logAct,
   notifsHere,
@@ -59,7 +60,12 @@ export const asMe = () => ({ by: D().me, now: Date.now(), newId: uid });
 /* ---------- task mutations: the changes themselves are in core/tasks.js, shared with the server ---------- */
 export { nextKey };
 export function createTask(f) {
-  const t = addTask(D(), proj(f.project) || visibleProjects().find(canSee), { cycle: currentCycle(), ...f }, asMe());
+  const project = proj(f.project) || visibleProjects().find(canSee);
+  if (!project) {
+    toast('Create a project before adding tasks', { kind: 'err' });
+    return null;
+  }
+  const t = addTask(D(), project, { cycle: currentCycle(), ...f }, asMe());
   fxSet({ added: t.id });
   return t;
 }
@@ -434,6 +440,7 @@ A.dupTask = el => {
   mutate(() => {
     n = createTask({ ...JSON.parse(JSON.stringify(t)), id: uid('t'), key: undefined, title: t.title + ' (copy)', created: Date.now(), fav: false });
   });
+  if (!n) return;
   toast('Task duplicated', { action: 'Open', onAction: () => A.openTask({ dataset: { id: n.id } }) });
 };
 A.archiveTask = el => {
@@ -501,7 +508,7 @@ A.newTask = el => {
     curProjectId() ||
     projectFromKey(S.ui.composer?.ctx) ||
     (S.ui.drawer && task(S.ui.drawer)?.project) ||
-    visibleProjects().find(p => canSee(p) && p.status !== 'complete')?.id;
+    defaultTaskProjectId(D(), S.ui.workspace);
   const shown = defaultDates(d.due ? { due: d.due } : {}, Date.now());
   if (d.due) shown.due = d.due;
   S.ui.form = {
@@ -597,6 +604,7 @@ A.submitTask = () => {
     })
   )
     return;
+  if (!t) return;
   if (f.more) {
     Object.assign(f, { title: '', desc: '', subtasks: [] });
     render();
@@ -632,7 +640,7 @@ A.commitComposer = () => {
     return;
   }
   const f = { title: v, ...c.gb };
-  f.project = f.project || projectFromKey(c.ctx) || curProjectId() || 'p1';
+  f.project = f.project || projectFromKey(c.ctx) || curProjectId() || defaultTaskProjectId(D(), S.ui.workspace);
   if (c.ctx === 'mytasks') f.assignee = D().me;
   mutate(() => createTask(f));
   setTimeout(() => $('#composer-in')?.focus(), 0);
