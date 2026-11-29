@@ -237,7 +237,7 @@ export function createApp({
     }
     let state;
     try {
-      state = normalizeState(incoming);
+      state = normalizeState(incoming, { previousTasks: current?.state.data.tasks });
     } catch (e) {
       throw new ApiError(400, e.message);
     }

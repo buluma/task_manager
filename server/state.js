@@ -71,7 +71,7 @@ function fields(record, path, names) {
   for (const key of names) if (record[key] !== undefined && record[key] !== null) text(record[key], `${path}.${key}`);
 }
 
-export function normalizeState(input, { allowDependencyCycles = false } = {}) {
+export function normalizeState(input, { allowDependencyCycles = false, previousTasks = [] } = {}) {
   obj(input, 'state');
   obj(input.data, 'data');
   const state = structuredClone(input);
@@ -202,8 +202,11 @@ export function normalizeState(input, { allowDependencyCycles = false } = {}) {
   }
   if (!allowDependencyCycles) {
     const tasksById = new Map(d.tasks.map(t => [t.id, t]));
+    const savedDeps = new Map(previousTasks.map(t => [t.id, new Set(t.deps)]));
     for (const t of d.tasks) {
       for (const id of t.deps) {
+        // A new cycle must contain at least one edge absent from the saved graph.
+        if (savedDeps.get(t.id)?.has(id)) continue;
         const cycle = depCycle(d, t, id, tasksById);
         if (cycle) fail('task.deps', `dependency cycle: ${[t.id, ...cycle].map(id => tasksById.get(id).key).join(' → ')}`);
       }
