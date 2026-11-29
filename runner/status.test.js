@@ -89,15 +89,18 @@ test('status reports idle without a claim and is listed in help', async t => {
 
 test('status reports an active attempt, stage, elapsed time, activity and log', processFixture, async t => {
   const files = await fixture(t);
-  await claimFixture(files);
+  t.mock.method(Date, 'now', () => 100_000);
+  const claim = await claimFixture(files);
+  await writeFile(files.claims, JSON.stringify({ t1: claim, t2: handoffClaim }));
   await writeFile(files.log, 'fixture output');
-  const output = await status(files);
+  assert.match(await status(files), /^Status: active/m);
+  const output = await runnerStatus(files.dir, files.claims);
   assert.match(output, /Status: active/);
   assert.match(output, /Task: GR-1/);
   assert.match(output, /Run ID: run-1/);
   assert.match(output, /Stage: implementing/);
-  assert.match(output, /Elapsed: \d+s/);
-  assert.ok(Number(output.match(/Elapsed: (\d+)s/)[1]) >= 90);
+  assert.match(output, /^Elapsed: 90s$/m);
+  assert.doesNotMatch(output, /^Commit:/m);
   assert.match(output, /Last activity: 2026-01-02T03:04:05.000Z/);
   assert.ok(output.includes(`Log: ${files.log}`));
 });
@@ -331,30 +334,52 @@ test('status leaves final claim and task state bytes and mtimes intact', async t
   assert.match(await status(files), /Status: idle/);
 });
 
-test('status reports a manual publishing handoff and its full approved commit', async t => {
+const approvedCommit = 'a'.repeat(40);
+const handoffClaim = {
+  taskKey: 'GR-2',
+  runId: 'run-2',
+  phase: 'handoff',
+  pending: null,
+  startedAt: 100_000,
+  activityAt: 130_000,
+  pid: null,
+  prepared: true,
+  worktree: null,
+  reviewRound: 0,
+  implementation: { commit: approvedCommit },
+  review: { verdict: 'approve', commit: approvedCommit, notes: 'Independent tests passed.' },
+  context: {
+    task: { subtasks: [], clarifications: [] },
+    repository: { paths: ['README.md'], baseCommit: 'b'.repeat(40) },
+    omitted: [],
+  },
+};
+
+test('status preserves the current handoff and freezes its elapsed time', async t => {
   const { dir, claims } = await fixture(t);
-  const commit = 'a'.repeat(40);
-  await writeFile(
-    claims,
-    JSON.stringify({
-      t1: {
-        taskKey: 'GR-1',
-        runId: 'run-1',
-        phase: 'handoff',
-        pending: null,
-        startedAt: 1,
-        pid: null,
-        prepared: true,
-        worktree: null,
-        reviewRound: 0,
-        implementation: { commit },
-        review: { verdict: 'approve', commit },
-      },
-    }),
-  );
+  let clock = handoffClaim.activityAt;
+  t.mock.method(Date, 'now', () => clock);
+  const olderRun = { ...handoffClaim, phase: 'done', runId: 'run-3', activityAt: 120_000 };
+  await writeFile(claims, JSON.stringify({ t1: olderRun, t2: handoffClaim }));
+
   const output = await runnerStatus(dir, claims);
-  assert.match(output, /^Status: handoff/m);
-  assert.match(output, /^Task: GR-1/m);
-  assert.match(output, new RegExp(`^Commit: ${commit}$`, 'm'));
-  assert.doesNotMatch(output, /interrupted/);
+  assert.match(output, /^Status: handoff$/m);
+  assert.match(output, /^Task: GR-2$/m);
+  assert.ok(output.includes(`Commit: ${approvedCommit}`));
+  assert.match(output, /^Context: 0 subtasks, 0 owner comments, 1 tracked paths at /m);
+  assert.match(output, /^Elapsed: 30s$/m);
+  clock += 60_000;
+  assert.equal(await runnerStatus(dir, claims), output);
+  assert.deepEqual((await readClaims(claims)).t2, handoffClaim);
 });
+
+for (const phase of ['done', 'failed']) {
+  test(`status reports idle when a newer ${phase} run supersedes the handoff`, async t => {
+    const { dir, claims } = await fixture(t);
+    t.mock.method(Date, 'now', () => 160_000);
+    const newerRun = { ...handoffClaim, phase, runId: 'run-3', startedAt: 100_000, activityAt: 150_000 };
+    await writeFile(claims, JSON.stringify({ t2: handoffClaim, t3: newerRun }));
+
+    assert.equal(await runnerStatus(dir, claims), 'Status: idle');
+  });
+}
