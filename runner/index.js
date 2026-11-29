@@ -94,6 +94,7 @@ async function main() {
           codexModel,
           codexBin,
           routes,
+          workspace: data,
           routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
         })
       : {};

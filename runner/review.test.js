@@ -20,7 +20,19 @@ const routes = {
 
 async function runner(
   t,
-  { inputTask = task, reply = brief, verdicts = [], passed = true, collectError, implementError, runnerFailure = false, routing, mapping = routes } = {},
+  {
+    inputTask = task,
+    reply = brief,
+    verdicts = [],
+    passed = true,
+    collectError,
+    implementError,
+    runnerFailure = false,
+    workspace = {},
+    liveRoute = route,
+    routing,
+    mapping = routes,
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
   t.after(() => rm(dir, { recursive: true }));
@@ -29,7 +41,7 @@ async function runner(
   const runnerNotices = [];
   const logs = [];
   // Tests change these between ticks to stand in for a config change or a restart with a different mapping.
-  const live = { route: routing ? { ...route, config: { ...route.config, routing } } : route, mapping };
+  const live = { route: routing ? { ...liveRoute, config: { ...liveRoute.config, routing } } : liveRoute, mapping };
   const stages = () =>
     createReviewStages({
       dir,
@@ -37,9 +49,11 @@ async function runner(
       codexModel: 'gpt-configured',
       routes: live.mapping,
       log: line => logs.push(line),
+      workspace,
+      inspectBase: async (_dir, config) => ({ baseCommit: base, paths: config.base === 'main' ? ['hello.txt', 'package.json'] : ['changed.js'] }),
       claude: {
         model: 'claude-configured',
-        brief: async () => (typeof reply === 'function' ? reply() : reply),
+        brief: async context => (typeof reply === 'function' ? reply(context) : reply),
         review: async (evidence, model) => {
           calls.push(['review', evidence, model]);
           const verdict = verdicts.shift();
@@ -50,8 +64,13 @@ async function runner(
       implement: async input => {
         calls.push(['codex', input]);
         if (implementError) throw implementError;
-        await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.startCommit || base });
-        return { commit, baseCommit: input.startCommit || base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
+        await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.importedCommit ?? input.pinnedBase ?? base });
+        return {
+          commit,
+          baseCommit: input.importedCommit ?? input.pinnedBase ?? base,
+          report: { summary: 'Changed greeting' },
+          worktree: join(dir, 'checkout'),
+        };
       },
       collect: async input => {
         calls.push(['test', input]);
@@ -59,12 +78,12 @@ async function runner(
         return { commit: input.commit, diff: 'fixture diff', tests: { passed, output: 'fixture test output' } };
       },
     });
-  // Each tick builds fresh stages, as the runner does, so nothing but the saved claim carries over.
   const tick = () =>
     runClaimTick(join(dir, 'claims.json'), {
       tasks: [inputTask],
       queue: async () => [inputTask],
       prepare: async () => {},
+      // Each tick builds fresh stages, as the runner does, so nothing but the saved claim carries over.
       stages: stages(),
       notify: notice => (runnerFailure ? runnerNotices.push(notice) : assert.fail('Review escalation must be attributed to Claude')),
       notifyReview: notice => notices.push(notice),
@@ -188,7 +207,7 @@ test('Codex receives the bounded task fields as untrusted data alongside the bri
   const [, input] = calls.find(([kind]) => kind === 'codex');
   const taskSection = input.brief.match(/<untrusted_task_data>\n(.+)\n<\/untrusted_task_data>/);
   assert.ok(taskSection, 'Expected an untrusted task data section');
-  assert.deepEqual(JSON.parse(taskSection[1]), { key: task.key, title: task.title, description });
+  assert.equal(JSON.parse(taskSection[1]).task.description, description);
   assert.doesNotMatch(input.brief, /Omit this marker/);
   assert.equal(
     input.brief.slice(taskSection.index + taskSection[0].length),
@@ -206,7 +225,7 @@ test('a description cannot close the untrusted task data section early', async t
   assert.equal(input.brief.match(/<\/untrusted_task_data>/g).length, 1);
   const taskSection = input.brief.match(/<untrusted_task_data>\n(.+)\n<\/untrusted_task_data>/);
   assert.doesNotMatch(taskSection[1], /</);
-  assert.equal(JSON.parse(taskSection[1]).description, description);
+  assert.equal(JSON.parse(taskSection[1]).task.description, description);
 });
 
 test('a rejection returns feedback and the imported commit to Codex, then approves the revision', async t => {
@@ -227,7 +246,7 @@ test('a rejection returns feedback and the imported commit to Codex, then approv
     .filter(([kind]) => kind === 'codex')
     .slice(1)
     .map(([, args]) => args);
-  assert.equal(revision.startCommit, commit);
+  assert.equal(revision.importedCommit, commit);
   assert.match(revision.brief, /\nReview feedback for the current revision: Preserve the newline$/);
   assert.equal((await tick()).phase, 'reviewing');
   const approved = await tick();
@@ -400,4 +419,50 @@ test('a failed project post-install during implementation escalates once from Ru
   assert.deepEqual(notices, []);
   assert.equal(runnerNotices.length, 1);
   assert.match(runnerNotices[0].snippet, /post-install command `node scripts\/postinstall.js` failed/);
+});
+
+test('briefing checkpoints owner context and repository settings before contacting Claude', async t => {
+  const inputTask = { ...task, subtasks: [{ id: 's1', title: 'Preserve casing', done: true }] };
+  const comments = [
+    { id: 'c1', task: task.id, by: 'owner', text: 'Runner context: Exact output is HELLO.' },
+    { id: 'c2', task: task.id, by: 'agent', text: 'Runner context: Excluded agent text' },
+    { id: 'c3', task: task.id, by: 'owner', text: 'Excluded unmarked text' },
+    { id: 'c4', task: 'other', by: 'owner', text: 'Runner context: Excluded other task' },
+  ];
+  const received = [];
+  const liveRoute = structuredClone(route);
+  liveRoute.config.test = 'bun test greeting.test.js';
+  const { tick, calls } = await runner(t, {
+    inputTask,
+    liveRoute,
+    workspace: { members: [{ id: 'owner', role: 'Owner' }], comments },
+    reply: context => {
+      received.push(context);
+      if (received.length === 1) throw new Error('Interrupted');
+      return brief;
+    },
+    verdicts: [{ verdict: 'approve', notes: 'Verified' }],
+  });
+  const first = await tick();
+  assert.equal(first.pending, 'briefed');
+  assert.deepEqual(first.context.task.clarifications, [{ id: 'c1', text: 'Exact output is HELLO.' }]);
+  assert.deepEqual(first.context.task.subtasks, inputTask.subtasks);
+  assert.deepEqual(first.context.repository.paths, ['package.json', 'hello.txt']);
+  inputTask.subtasks[0].title = 'Changed';
+  comments[0].text = 'Runner context: Changed';
+  inputTask.desc = 'Changed';
+  liveRoute.config.base = 'other';
+  liveRoute.config.test = 'bun test different.test.js';
+  assert.deepEqual((await tick()).context, first.context);
+  assert.deepEqual(received, [first.context, first.context]);
+  await tick();
+  await tick();
+  const [, implementation] = calls.find(([kind]) => kind === 'codex');
+  const [, verification] = calls.find(([kind]) => kind === 'test');
+  const [, review] = calls.find(([kind]) => kind === 'review');
+  assert.equal(implementation.pinnedBase, base);
+  assert.equal(verification.config.base, 'main');
+  assert.equal(verification.config.test, 'bun test greeting.test.js');
+  assert.deepEqual(JSON.parse(implementation.brief.match(/<untrusted_task_data>\n(.+)\n/)[1]), first.context);
+  assert.deepEqual(review.task, first.context);
 });

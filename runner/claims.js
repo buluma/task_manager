@@ -205,7 +205,7 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     await save({ pending: phase, retryState: { attempts: retries + 1, error: previous?.error || `Interrupted during ${phase}.` } });
     let result;
     try {
-      result = await stage.start(claim, undefined, task);
+      result = await stage.start(claim, context => save({ context }), task);
     } catch (error) {
       const snippet = `Runner could not complete ${phase}: ${error.message}`.slice(0, 500);
       await save({ retryState: { attempts: retries + 1, error: snippet } });
