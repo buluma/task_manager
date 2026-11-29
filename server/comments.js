@@ -32,7 +32,8 @@ export function addComment(data, key, input, now) {
   }
   const t = findTask(data, key);
   const c = postComment(data, t, text, changeCtx(data, now), { at });
-  if (at === undefined) notifyOwner(data, t, 'comment', 'commented on', text.length > 140 ? text.slice(0, 139) + '…' : text, now);
+  if (at === undefined)
+    notifyOwner(data, t, 'comment', 'commented on', text.length > 140 ? text.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '') + '…' : text, now);
   return c;
 }
 

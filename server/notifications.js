@@ -5,7 +5,7 @@ import { ApiError, actorOf, bad, findTask, rand } from './tasks.js';
 /* `needs` is an agent asking for the owner: a question, an approval or a review. */
 const TYPES = ['needs', 'mention', 'assign', 'comment', 'update'];
 const MAX_TEXT = 500;
-const MAX_SNIPPET = 500;
+export const MAX_SNIPPET = 500;
 
 const strictBody = (input, allowed) => {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw bad('body must be a JSON object');
