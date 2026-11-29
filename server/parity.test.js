@@ -4,6 +4,10 @@
    handlers in the action tables, loaded by app-harness.js. */
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from './app.js';
 import { app, fields, S, task, emptyWorkspace } from './app-harness.js';
 import { archiveTask, createTask, patchTask, purgeTask } from './tasks.js';
 import { addComment, deleteComment, editComment } from './comments.js';
@@ -164,6 +168,51 @@ test('patch parity: completing a repeating task schedules the next one', () => {
     patchTask(d, PREFS, TODAY, 'GR-1', { status: 'done' }, NOW);
   });
   assert.deepEqual(s, a);
+});
+
+test('patch parity: editing and completing a repeating task in the dialog and via HTTP', async () => {
+  const setup = d => {
+    d.projects[0].seq = 4;
+    Object.assign(d.tasks[0], { key: 'GR-4', due: '2026-11-01', recur: 'Weekly', labels: ['old'] });
+  };
+  const edit = { due: '2026-11-10', labels: ['new'], recur: 'Monthly', status: 'done' };
+  const dialog = viaApp(() => {
+    setup(S.data);
+    app.A.editTask({ dataset: { id: 't1' } });
+    fields['#f-title'] = { value: S.ui.form.title };
+    fields['#f-desc'] = { value: S.ui.form.desc };
+    try {
+      Object.assign(S.ui.form, edit);
+      app.A.submitTask();
+    } finally {
+      delete fields['#f-title'];
+      delete fields['#f-desc'];
+    }
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'gr8r-parity-'));
+  const server = createApp({ dataFile: join(dir, 'state.json'), now: () => new Date(NOW) });
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const send = (path, method, body) => fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const data = fixture();
+    setup(data);
+    const seed = await send('/api/state', 'PUT', { baseRev: 0, state: { data, prefs: PREFS } });
+    assert.equal(seed.status, 200);
+    await seed.json();
+    const response = await send('/api/tasks/GR-4', 'PATCH', edit);
+    assert.equal(response.status, 200);
+    const { next } = await response.json();
+    assert.equal(next.due, '2026-12-10');
+    assert.deepEqual(
+      normalize({ ...data, tasks: [next] }).tasks[0],
+      dialog.tasks.find(t => t.key === 'GR-5'),
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('patch parity: closing and reopening sets and clears closedAt the same way', () => {
