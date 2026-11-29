@@ -70,7 +70,7 @@ function mergeList(base, mine, theirs, path, conflicts) {
 
 /* Task keys come from project.seq, so both sides may have handed out the same key. Theirs keep theirs;
    mine get the next free number. A seq both sides bumped is settled here, so it is not a conflict. */
-function rekey(data, mine, theirs, conflicts) {
+function rekey(data, base, mine, theirs, conflicts) {
   if (!Array.isArray(data?.tasks) || !Array.isArray(data.projects)) return conflicts;
   const indexProjects = projects => {
     const byId = new Map();
@@ -86,22 +86,29 @@ function rekey(data, mine, theirs, conflicts) {
     const seqs = [mineProjects.get(p.id)?.seq, theirProjects.get(p.id)?.seq].filter(Number.isFinite);
     if (seqs.length) p.seq = Math.max(p.seq ?? 0, ...seqs);
   }
-  const theirIds = new Set((theirs?.tasks || []).map(t => t.id));
-  const taken = new Set(data.tasks.filter(t => theirIds.has(t.id)).map(t => t.key));
+  const taskKeys = branch => new Map((branch?.tasks || []).map(t => [t.id, t.key]));
+  const baseKeys = taskKeys(base);
+  const myKeys = taskKeys(mine);
+  const theirKeys = taskKeys(theirs);
+  const taken = new Set();
+  const localTasks = [];
+  for (const t of data.tasks) {
+    if (t.key === myKeys.get(t.id) && t.key !== baseKeys.get(t.id) && t.key !== theirKeys.get(t.id)) localTasks.push(t);
+    else taken.add(t.key?.toUpperCase());
+  }
   const maxTaskNumberByProject = new Map();
-  for (const task of data.tasks) {
+  for (const task of [...data.tasks, ...(mine?.tasks || []), ...(theirs?.tasks || [])]) {
     const taskNumber = Number(String(task.key).split('-').pop()) || 0;
     maxTaskNumberByProject.set(task.project, Math.max(maxTaskNumberByProject.get(task.project) ?? 0, taskNumber));
   }
-  for (const t of data.tasks) {
-    if (theirIds.has(t.id)) continue;
+  for (const t of localTasks) {
     const p = dataProjects.get(t.project);
-    if (taken.has(t.key) && p) {
-      p.seq = Math.max(p.seq ?? 200, maxTaskNumberByProject.get(p.id) ?? 0) + 1;
-      t.key = `${p.key}-${p.seq}`;
-      maxTaskNumberByProject.set(p.id, Math.max(maxTaskNumberByProject.get(p.id) ?? 0, p.seq));
+    if (taken.has(t.key.toUpperCase()) && p) {
+      p.seq = Math.max(p.seq ?? 200, maxTaskNumberByProject.get(p.id) ?? 0);
+      do t.key = `${p.key}-${++p.seq}`;
+      while (taken.has(t.key.toUpperCase()));
     }
-    taken.add(t.key);
+    taken.add(t.key.toUpperCase());
   }
   return conflicts.filter(c => !(c[0] === 'data' && c[1] === 'projects' && c[3] === 'seq' && c.length === 4));
 }
@@ -109,5 +116,5 @@ function rekey(data, mine, theirs, conflicts) {
 export function mergeState(base, mine, theirs) {
   const conflicts = [];
   const state = merge3(base, mine, theirs, [], conflicts);
-  return { state, conflicts: rekey(state?.data, mine?.data, theirs?.data, conflicts) };
+  return { state, conflicts: rekey(state?.data, base?.data, mine?.data, theirs?.data, conflicts) };
 }

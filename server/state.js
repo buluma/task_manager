@@ -29,6 +29,10 @@ function records(list, p) {
   }
   return ids;
 }
+export function validateCommentRecords(comments) {
+  records(comments, 'data.comments');
+  for (const c of comments) text(c.text, 'comment.text');
+}
 function strings(list, p) {
   array(list, p);
   list.forEach((v, i) => text(v, `${p}[${i}]`));
@@ -195,11 +199,9 @@ export function normalizeState(input) {
     fields(t, 'task', ['desc', 'recur', 'estimate']);
     for (const key of ['due', 'start', 'cycle']) date(t[key], `task.${key}`);
   }
-  for (const key of ['comments', 'activity', 'notifs', 'events', 'savedViews']) records(d[key], `data.${key}`);
-  for (const c of d.comments) {
-    need(tasks.has(c.task), 'comment.task', 'unknown task');
-    text(c.text, 'comment.text');
-  }
+  validateCommentRecords(d.comments);
+  for (const key of ['activity', 'notifs', 'events', 'savedViews']) records(d[key], `data.${key}`);
+  for (const c of d.comments) need(tasks.has(c.task), 'comment.task', 'unknown task');
   for (const saved of d.savedViews) validateView(saved, 'savedView');
   for (const e of d.events) {
     text(e.title, 'event.title');
