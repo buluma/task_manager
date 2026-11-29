@@ -136,6 +136,39 @@ test('state survives a restart and the previous revision is kept as a backup', a
   assert.equal(body.rev, 2);
 });
 
+test('a normal save rotates the primary into the backup without re-reading it', async t => {
+  await stopServer();
+  const primary = { rev: 1, state };
+  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  fs.writeFileSync(dataFile, JSON.stringify(primary));
+  await startServer();
+
+  const readFile = t.mock.method(fs, 'readFileSync');
+  assert.equal((await put({ baseRev: primary.rev, state: workspace([]) })).status, 200);
+  assert.equal(
+    readFile.mock.calls.some(call => call.arguments[0] === dataFile),
+    false,
+  );
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8')), primary);
+});
+
+test('a save after a directory sync failure preserves the backup until a write succeeds', async t => {
+  assert.equal((await put({ baseRev: 0, state })).status, 200);
+  const { fsyncSync } = fs;
+  const sync = t.mock.method(fs, 'fsyncSync', fd => {
+    if (fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error('injected directory sync failure'), { code: 'EIO' });
+    return fsyncSync(fd);
+  });
+  assert.equal((await put({ baseRev: 1, state: workspace([]) })).status, 500);
+  sync.mock.restore();
+
+  const backup = () => JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8'));
+  assert.equal((await put({ baseRev: 1, state })).status, 200);
+  assert.deepEqual(backup(), { rev: 1, state });
+  assert.equal((await put({ baseRev: 2, state: workspace([]) })).status, 200);
+  assert.deepEqual(backup(), { rev: 2, state });
+});
+
 test('a primary holding a dependency cycle from an older save still rotates into the backup', async () => {
   await stopServer();
   const legacy = workspace(['A', 'B'].map((id, i) => ({ id, key: `GR-${i + 1}`, title: id, status: 'todo', project: 'p1' })));
