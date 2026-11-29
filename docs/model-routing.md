@@ -19,7 +19,7 @@ Each route names a `review` model (Claude, which reviews the implementation) and
 | Routine | `claude-opus-5-5` | `gpt-6.2-sol`  |
 | Complex | `claude-opus-5-5` | `gpt-6.2-sol`  |
 
-Both routes use the same pair, chosen on 2026-11-29 (GR8R-179) from a shadow pilot on GR8R. That pilot covered 28 tasks, 19 routed routine and 9 complex. 17 of the 19 routine tasks and 7 of the 8 complex tasks that finished passed review the first time. The ninth complex task, GR8R-184, stopped at the Codex provider's usage limit. All 28 runs used this pair, so the pilot shows it works for both routes but doesn't compare it with the other candidates: `claude-sonnet-5-5` for review and `gpt-6.1-terra` for implementation. All four are served by Heimdal's CLIProxyAPI. Run a benchmark before changing the mapping, for example to cut cost or stay within usage limits. Keep this table in step with `runner/routes.json`.
+Both routes use the same pair, chosen on 2026-11-29 (GR8R-179) from a shadow pilot on GR8R. That pilot covered 28 tasks, 19 routed routine and 9 complex. 17 of the 19 routine tasks and 7 of the 8 complex tasks that finished passed review the first time. The ninth complex task, GR8R-184, stopped at the runner's own limit of 64 inference requests per run, not because of the model. All 28 runs used this pair, so the pilot shows it works for both routes but doesn't compare it with the other candidates: `claude-sonnet-5-5` for review and `gpt-6.1-terra` for implementation. All four are served by Heimdal's CLIProxyAPI. Run a benchmark before changing the mapping, for example to cut cost or stay within usage limits. Keep this table in step with `runner/routes.json`.
 
 ## Assigning by hand
 
