@@ -18,7 +18,7 @@ function pastRow(tasks, id, moved) {
   </div>`;
 }
 
-export function pageCycles() {
+export function cyclesView() {
   const key = 'cycles';
   const cur = currentCycle();
   const v = viewOf(key);
@@ -35,9 +35,6 @@ export function pageCycles() {
     tasks.filter(t => !t.cycle && isOpen(t)),
     v,
   );
-  const moved = closedHere(); // tasks closed long ago, counted but no longer in the app's state
-  const { total, done: nDone, carried } = cycleStats(tasks, cur, moved);
-  const past = pastCycles(tasks, cur, moved).slice(0, 8);
   const me = D().me;
   const groups = [
     { key: 'cycle', name: 'This cycle', html: ic('refresh-cw', 14), tasks: inCycle, set: { cycle: cur, assignee: me } },
@@ -51,6 +48,14 @@ export function pageCycles() {
     },
     { key: 'backlog', name: 'Backlog', html: ic('inbox', 14), tasks: backlog, set: { status: 'backlog', assignee: me } },
   ];
+  return { key, cur, tasks, me, groups };
+}
+
+export function pageCycles() {
+  const { key, cur, tasks, me, groups } = cyclesView();
+  const moved = closedHere(); // tasks closed long ago, counted but no longer in the app's state
+  const { total, done: nDone, carried } = cycleStats(tasks, cur, moved);
+  const past = pastCycles(tasks, cur, moved).slice(0, 8);
   return `<div class="page flush">
     <div class="ph"><div><h1>Cycle · ${esc(range(cur))}</h1>
       <p>${nDone} of ${total} done${carried ? ` · ${carried} carried over from earlier` : ''}. Unfinished work rolls into the next cycle automatically.</p></div>

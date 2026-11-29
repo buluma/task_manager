@@ -206,6 +206,13 @@ export async function push(state) {
         merged = true;
         continue;
       }
+      if (r.status >= 400 && r.status < 500) {
+        halted = true;
+        const body = await r.json().catch(() => null);
+        const error = body?.error || r.statusText || `HTTP ${r.status}`;
+        window.dispatchEvent(new CustomEvent('gr8r:rejected', { detail: { status: r.status, error } }));
+        return true;
+      }
       if (!r.ok) throw new Error(`sync failed: ${r.status}`);
 
       rev = (await r.json()).rev;

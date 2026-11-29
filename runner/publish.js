@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { linkTo } from '../src/core/links.js';
 import { cleanupWorktree, commitHash, mirrorPath } from './implementation.js';
 
 const exec = promisify(execFile);
@@ -23,9 +24,62 @@ function evidence(value) {
   return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ').slice(0, 1000)), '```'].join('\n');
 }
 
-export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitHub = fetch, execGit = git }) {
+// GitHub's closing keywords and the words the Gr8r server's PR finder reads before a task key (BODY_WORDS in
+// server/github.js). It scans the whole body, code blocks included, so model text is fenced and these words get a
+// zero-width space after them: a quoted "fixes GR8R-1" or "closes #7" must not link or close anything.
+const LINKING_WORDS = /\b(implements|implement|fixes|fix|fixed|closes|close|closed|resolves|resolve|resolved|part of|step of)(?=:?\s)/gi;
+const quoted = value => evidence(String(value ?? '').replace(LINKING_WORDS, '$1\u200b'));
+
+// GR8R_RUNNER_APP_URL is the browser address of the Gr8r app (not GR8R_URL, the API address the runner calls), used
+// for the task link in each PR. Unset means no link.
+export function appPage(value) {
+  if (!String(value ?? '').trim()) return null;
+  let url;
+  try {
+    url = new URL(String(value).trim());
+  } catch {
+    url = null;
+  }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+    throw new Error("GR8R_RUNNER_APP_URL must be the app's http(s) address with no credentials, query or fragment");
+  return url.origin + url.pathname;
+}
+
+// The PR body stands on its own: what was asked (Claude's brief), what changed (Codex's report) and the review.
+export function prBody({ task, claim, commit, test, marker, app }) {
+  const { brief, implementation, review } = claim;
+  const { summary, commands, openQuestions } = implementation.report;
+  const parts = [`Implements ${task.key}.`];
+  if (app) parts.push(`Gr8r task: ${linkTo(app, 'task', task.key)}`);
+  if (brief)
+    parts.push(
+      '## Task',
+      quoted(
+        [
+          `Scope: ${brief.scope}`,
+          `Definition of done: ${brief.done}`,
+          `First verification: ${brief.failingTest}`,
+          `Likely files: ${brief.files.join(', ')}`,
+        ].join('\n\n'),
+      ),
+    );
+  parts.push(
+    '## Implementation (Codex)',
+    quoted(
+      `${summary}\n\nCommands and results\n${commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n') || 'None'}\n\nOpen questions\n${openQuestions.join('\n') || 'None'}`,
+    ),
+    '## Review (Claude)',
+    `Claude approved commit \`${commit}\` after an independent test rerun passed. Test output and the full evidence are on the Gr8r task.`,
+    quoted(`Test command: ${test}\n\n${review.notes}`),
+    marker,
+  );
+  return parts.join('\n\n');
+}
+
+export function createPublishStages({ dir, repo, token, appUrl, routeFor, api, fetchGitHub = fetch, execGit = git }) {
   if (typeof repo !== 'string' || !validPublishRepo(repo) || typeof token !== 'string' || !token.trim())
     throw new Error('Publishing needs a GitHub repository and a scoped token');
+  const app = appPage(appUrl);
   repo = repo.toLowerCase();
   const owner = repo.split('/')[0];
   const mirror = mirrorPath(dir, repo);
@@ -47,7 +101,7 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error(`GitHub ${body ? 'draft creation' : 'PR lookup'} returned HTTP ${response.status}`);
+      throw new Error(`GitHub ${body ? 'PR creation' : 'PR lookup'} returned HTTP ${response.status}`);
     }
     return response.json();
   }
@@ -123,10 +177,8 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
         title: `${task.key} ${task.title.replace(/\s+/g, ' ').trim()}`.slice(0, 220),
         head: branch,
         base,
-        draft: true,
-        body: `Implements ${task.key}.\n\nClaude approved commit \`${commit}\` after an independent test rerun. Review evidence is on the Gr8r task.\n\n${marker}`,
+        body: prBody({ task, claim, commit, test: route.config.test, marker, app }),
       });
-      if (pr.draft !== true) return { runnerFailure: 'GitHub did not create the PR as a draft.' };
     }
     if (
       pr.state !== 'open' ||
@@ -144,7 +196,7 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
 
     const commentsPath = path + '/comments';
     const { task: current } = await api(path);
-    if (!canAttach(current)) return { runnerFailure: 'The task changed before the draft PR and evidence could be attached.' };
+    if (!canAttach(current)) return { runnerFailure: 'The task changed before the PR and evidence could be attached.' };
     const { comments } = await api(commentsPath);
     const comment = async (agent, text) => {
       if (!comments.some(item => item.text === text)) await api(commentsPath, { text }, 'POST', agent);

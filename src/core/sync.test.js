@@ -1,5 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
 /* A stand-in for /api/state with the server's revision rule, and a fresh copy of sync.js per test
    (it keeps its revision in module state). */
@@ -54,6 +55,7 @@ test('a save that loses the race is merged with the other write instead of dropp
   await sync.push(structuredClone(mine));
   seen.stop();
   assert.equal(server.rev, 3);
+  assert.equal(writes, 2, 'the 409 triggers a merged PUT');
   assert.equal(server.state.data.tasks[0].title, 'one, renamed in the app');
   assert.equal(server.state.data.tasks[1].status, 'done');
   assert.equal(seen.conflict, 0);
@@ -162,6 +164,72 @@ test('offline edits from two tabs survive a reload and are saved together', asyn
     delete globalThis.localStorage;
   }
 });
+
+test('a rejected save stays cached across reloads and does not retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.localStorage = memoryStorage();
+  t.after(() => delete globalThis.localStorage);
+  const fetchState = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'unknown priority' }, { status: 400 }));
+  const rejected = [];
+  const onRejected = event => rejected.push(event.detail);
+  window.addEventListener('gr8r:rejected', onRejected);
+  t.after(() => window.removeEventListener('gr8r:rejected', onRejected));
+
+  const sync = await fresh();
+  const mine = ws();
+  mine.data.tasks[0].priority = 'unknown';
+  await sync.push(mine);
+
+  assert.equal(fetchState.mock.calls[0].arguments[0], '/api/state');
+  assert.equal(fetchState.mock.calls[0].arguments[1].method, 'PUT');
+  assert.equal(sync.hasPending(), true);
+  const outboxKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(key => key.startsWith(sync.SYNC_KEY + '.pending.'));
+  assert.equal(outboxKeys.length, 1);
+  assert.deepEqual(JSON.parse(localStorage.getItem(outboxKeys[0])).pending, mine);
+  const reloaded = await fresh();
+  assert.deepEqual(await reloaded.initialize(null), mine);
+  t.mock.timers.tick(5001);
+  assert.equal(fetchState.mock.callCount(), 1);
+  assert.deepEqual(rejected, [{ status: 400, error: 'unknown priority' }]);
+});
+
+test('a rejection without a JSON error uses the HTTP status text', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Forbidden', { status: 403, statusText: 'Forbidden' }));
+  const rejected = [];
+  const onRejected = event => rejected.push(event.detail);
+  window.addEventListener('gr8r:rejected', onRejected);
+  t.after(() => window.removeEventListener('gr8r:rejected', onRejected));
+
+  await (await fresh()).push(ws());
+  assert.deepEqual(rejected, [{ status: 403, error: 'Forbidden' }]);
+});
+
+for (const [name, fail] of [
+  [
+    'a network error',
+    async () => {
+      throw new Error('offline');
+    },
+  ],
+  ['a 503 response', async () => new Response(null, { status: 503 })],
+]) {
+  test(`${name} retries the pending save after five seconds`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const sync = await fresh();
+    const mine = ws();
+    const fetchState = t.mock.method(globalThis, 'fetch', async () => Response.json({ rev: 1 }));
+    fetchState.mock.mockImplementationOnce(fail);
+
+    await sync.push(mine);
+    assert.equal(sync.hasPending(), true);
+    t.mock.timers.tick(4999);
+    assert.equal(fetchState.mock.callCount(), 1);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.equal(fetchState.mock.callCount(), 2);
+    assert.deepEqual(JSON.parse(fetchState.mock.calls[1].arguments[1].body).state, mine);
+  });
+}
 
 test('offline edits survive a reload and merge with server changes using the saved baseline', async () => {
   globalThis.localStorage = memoryStorage();

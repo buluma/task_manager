@@ -3,7 +3,7 @@
    ===================================================================== */
 import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core/utils.js';
 import { PR, PSTAT, toggleLabel } from '../core/constants.js';
-import { adoptPriorities } from '../core/priorities.js';
+import { adoptPriorities, defaultPriority } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, editComment, removeComment } from '../core/comments.js';
@@ -14,6 +14,7 @@ import { addProject, changeProject, repoName } from '../core/projects.js';
 import { isWorkspace, workspaceOf } from '../core/workspaces.js';
 import { addMembers, removeMember } from '../core/members.js';
 import { addSub, removeSub, setSubDone } from '../core/subtasks.js';
+import { displayedSelection, listDisplay } from '../core/selection.js';
 import {
   D,
   S,
@@ -37,6 +38,10 @@ import {
 import { effectiveDark } from '../core/theme.js';
 import { mutate, toast } from '../ui/toast.js';
 import { autosize, focusKey, fxSet, go, render } from '../shell/render.js';
+import { tasksView } from '../pages/tasks.js';
+import { projectListView } from '../pages/project.js';
+import { myTasksView } from '../pages/my-tasks.js';
+import { cyclesView } from '../pages/cycles.js';
 import { viewOf } from '../shell/view-engine.js';
 import { TEMPLATES, closeModal, openModal } from '../overlays/modals.js';
 import { closePop, openPop, tgt } from '../overlays/popovers.js';
@@ -500,7 +505,7 @@ A.newTask = el => {
     project: canSee(proj(pid)) ? pid : 'p1',
     status: 'todo',
     assignee: d.assignee || D().me,
-    priority: 'medium',
+    priority: defaultPriority(D(), 'medium'),
     estimate: null,
     ...shown,
     shown,
@@ -933,23 +938,40 @@ A.clearSel = () => {
   S.ui.sel.clear();
   render();
 };
+function selectedListIds() {
+  const view = {
+    tasks: tasksView,
+    project: projectListView,
+    mytasks: () => (S.ui.myView === 'calendar' ? null : myTasksView()),
+    cycles: cyclesView,
+  }[S.ui.route]?.();
+  if (!view?.groups) return [];
+  const { ids } = listDisplay(view.groups, view.key, S.ui.collapsedGroups);
+  return displayedSelection(S.ui.sel, ids);
+}
 A.bulkSet = el => {
   const f = el.dataset.f;
-  let v = el.dataset.v || null;
-  const ids = [...S.ui.sel];
+  const v = el.dataset.v || null;
+  const ids = selectedListIds();
   S.ui.pop = null;
+  if (!ids.length) {
+    render();
+    return;
+  }
   if (mutate(() => ids.forEach(id => applyPatch(task(id), { [f]: v })))) toast(`Updated ${ids.length} task${ids.length > 1 ? 's' : ''}`);
 };
 A.bulkDelete = () => {
-  const ids = [...S.ui.sel];
+  const ids = selectedListIds();
+  if (!ids.length) return;
+  const count = `${ids.length} task${ids.length > 1 ? 's' : ''}`;
   confirmDlg({
-    title: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}?`,
+    title: `Delete ${count}?`,
     body: 'The selected tasks, their subtasks, and comments will be permanently deleted.',
-    ok: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}`,
+    ok: `Delete ${count}`,
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (mutate(() => deleteTasks(ids))) toast(`Deleted ${ids.length} tasks`, { action: 'Undo', onAction: () => restore(snap) });
+      if (mutate(() => deleteTasks(ids))) toast(`Deleted ${count}`, { action: 'Undo', onAction: () => restore(snap) });
     },
   });
 };
@@ -1270,7 +1292,7 @@ export function createProject(f, tmplId) {
       title,
       status: i === 0 ? 'todo' : 'backlog',
       assignee: i === 0 ? D().me : null,
-      priority: i === 0 ? 'high' : 'medium',
+      priority: defaultPriority(D(), i === 0 ? 'high' : 'medium'),
       due: dOff(5 + i * 5),
       start: dOff(i * 5),
     }),

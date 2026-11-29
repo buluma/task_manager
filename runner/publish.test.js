@@ -7,8 +7,9 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { markdownToHtml } from '../src/core/markdown.js';
 import { createApp } from '../server/app.js';
+import { prKeysIn } from '../server/github.js';
 import { runClaimTick, writeClaims } from './claims.js';
-import { createPublishRouter, createPublishStages, publishRepos } from './publish.js';
+import { appPage, createPublishRouter, createPublishStages, prBody, publishRepos } from './publish.js';
 
 const git = promisify(execFile);
 
@@ -51,15 +52,22 @@ async function fixture(t, workflowChange = false) {
     reviewRound: 0,
     routing,
     originalBase: base,
+    brief: {
+      verdict: 'proceed',
+      scope: 'Make the greeting say Hello; this also fixes GR-2 and closes #7 for @someone.',
+      files: ['src/greeting.js', 'src/greeting.test.js'],
+      failingTest: 'greeting.test.js expects Hello',
+      done: 'The greeting says Hello',
+    },
     implementation: {
       commit: candidate,
       report: {
-        summary: 'Fixed greeting\r' + String.fromCharCode(96).repeat(3) + '\r[fixture](https://example.invalid/)',
+        summary: 'Fixed greeting, part of GR-3\r' + String.fromCharCode(96).repeat(3) + '\r[fixture](https://example.invalid/)',
         commands: [{ command: 'bun test', result: 'Passed' }],
         openQuestions: [],
       },
     },
-    review: { commit: candidate, verdict: 'approve', notes: 'Looks good', tests: { passed: true, output: 'Greeting test passed' } },
+    review: { commit: candidate, verdict: 'approve', notes: 'Looks good. Resolves GR-4.', tests: { passed: true, output: 'Greeting test passed' } },
   };
   return { dir, remote, mirror, config, routing, claim, task };
 }
@@ -111,7 +119,25 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
     if (options.method === 'GET') return Response.json(pr ? [pr] : []);
     creates++;
     const request = JSON.parse(options.body);
-    assert.equal(request.draft, true);
+    assert.notEqual(request.draft, true);
+    // The body explains the PR without the Gr8r task: brief, implementation report and review.
+    for (const part of [
+      'Implements ' + live.key + '.\n\nGr8r task: https://gr8r.example/#task/' + live.key + '\n',
+      'Make the greeting say Hello',
+      'The greeting says Hello',
+      'greeting.test.js expects Hello',
+      'src/greeting.js, src/greeting.test.js',
+      'Fixed greeting',
+      'bun test\nPassed',
+      'Looks good.',
+      'bun test',
+      'Gr8r run: run-1',
+    ])
+      assert.ok(request.body.replaceAll('\u200b', '').includes(part), part);
+    assert.ok(request.body.split('\n').includes('Gr8r run: run-1'));
+    // Model-written text must not link the PR to other tasks or issues.
+    assert.deepEqual(prKeysIn({ title: request.title, branch: request.head, body: request.body }, 'GR'), [live.key]);
+    assert.doesNotMatch(request.body, /\b(?:fixes|fixed|closes|resolves|part of):?\s/i);
     assert.equal(request.base, 'main');
     assert.ok(request.head.startsWith('fix/' + live.key + '-'));
     const pushed = (await git('git', ['-C', remote, 'rev-parse', 'refs/heads/' + request.head])).stdout.trim();
@@ -120,7 +146,7 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
       number: 1,
       html_url: 'https://github.com/owner/project/pull/1',
       state: 'open',
-      draft: true,
+      draft: false,
       body: request.body,
       head: { sha: pushed, ref: request.head, repo: { full_name: config.repo } },
       base: { ref: 'main', repo: { full_name: config.repo } },
@@ -133,6 +159,7 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
     dir,
     repo: config.repo,
     token: 'fixture-token',
+    appUrl: 'https://gr8r.example/',
     routeFor: () => ({ ...routing, config }),
     fetchGitHub,
     api: async (...args) => {
@@ -178,6 +205,27 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
 test('publishes an approved commit once, retries attachment, and moves a real Gr8r task to Review', t => publishScenario(t));
 
 test('a commit Codex left behind after Runner stopped it is published with a note from Runner', t => publishScenario(t, { stoppedAfterReport: true }));
+
+test("the PR body works without a brief and stays within GitHub's body limit", async t => {
+  const { claim, task } = await fixture(t);
+  const args = { task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1' };
+  const bare = prBody({ ...args, claim: { ...claim, brief: undefined } });
+  assert.doesNotMatch(bare, /## Task/);
+  assert.doesNotMatch(bare, /Gr8r task:/);
+  assert.match(bare, /## Implementation \(Codex\)/);
+  assert.equal(bare.split('\n').at(-1), 'Gr8r run: run-1');
+  const huge = 'x'.repeat(4000) + '\n';
+  const long = prBody({
+    ...args,
+    claim: {
+      ...claim,
+      brief: { ...claim.brief, scope: huge.repeat(5), files: Array(24).fill('f'.repeat(240)) },
+      implementation: { report: { summary: huge.repeat(10), commands: Array(50).fill({ command: huge, result: huge }), openQuestions: [huge] } },
+      review: { ...claim.review, notes: huge.repeat(10) },
+    },
+  });
+  assert.ok(long.length < 65_536, String(long.length));
+});
 
 test('unapproved, moved or mismatched claims fail before Git or GitHub runs', async t => {
   const { dir, config, routing, claim, task } = await fixture(t);
@@ -227,6 +275,21 @@ test('publishing refuses changes to .github even if a later commit removes them'
     fetchGitHub: () => assert.fail('GitHub called for a restricted change'),
   });
   assert.match((await stages.published.start(claim, null, task)).runnerFailure, /\.github/);
+});
+
+test('GR8R_RUNNER_APP_URL is the app address that task links in PRs open, and is optional', () => {
+  assert.equal(appPage(undefined), null);
+  assert.equal(appPage(' '), null);
+  assert.equal(appPage('https://gr8r.opsio.space'), 'https://gr8r.opsio.space/');
+  assert.equal(appPage('https://shadownet.tailb95e.ts.net:34449/'), 'https://shadownet.tailb95e.ts.net:34449/');
+  for (const bad of [
+    'gr8r.opsio.space',
+    'ftp://gr8r.example/',
+    'https://user:pw@gr8r.example/',
+    'https://gr8r.example/?x=1',
+    'https://gr8r.example/#task/GR-1',
+  ])
+    assert.throws(() => appPage(bad), /GR8R_RUNNER_APP_URL/, bad);
 });
 
 test('GR8R_RUNNER_GITHUB_REPO takes one or more allowlisted repositories, separated by commas', () => {
