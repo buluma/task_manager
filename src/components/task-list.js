@@ -129,7 +129,7 @@ export function listHtml(groups, key, opt = {}) {
       .join('')}
   </div>${bulkBar(display.ids)}`;
 }
-export function bulkBar(ids) {
+function bulkBar(ids) {
   const n = displayedSelection(S.ui.sel, ids).length;
   if (!n) return '';
   return `<div class="bulkbar${S.ui.fx.bulk ? ' enter' : ''}" role="toolbar" aria-label="Bulk actions"><b style="font-weight:600">${n} selected</b><span class="sep"></span>
