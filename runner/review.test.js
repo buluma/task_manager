@@ -50,8 +50,8 @@ async function runner(
     implement: async input => {
       calls.push(['codex', input]);
       if (implementError) throw implementError;
-      await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.startCommit || base });
-      return { commit, baseCommit: input.startCommit || base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
+      await input.checkpoint({ worktree: join(dir, 'checkout'), baseCommit: input.importedCommit ?? input.pinnedBase ?? base });
+      return { commit, baseCommit: input.importedCommit ?? input.pinnedBase ?? base, report: { summary: 'Changed greeting' }, worktree: join(dir, 'checkout') };
     },
     collect: async input => {
       calls.push(['test', input]);
@@ -128,7 +128,7 @@ test('a rejection returns feedback and the imported commit to Codex, then approv
     .filter(([kind]) => kind === 'codex')
     .slice(1)
     .map(([, args]) => args);
-  assert.equal(revision.startCommit, commit);
+  assert.equal(revision.importedCommit, commit);
   assert.match(revision.brief, /\nReview feedback for the current revision: Preserve the newline$/);
   assert.equal((await tick()).phase, 'reviewing');
   const approved = await tick();
@@ -324,7 +324,7 @@ test('briefing checkpoints owner context and repository settings before contacti
   const [, implementation] = calls.find(([kind]) => kind === 'codex');
   const [, verification] = calls.find(([kind]) => kind === 'test');
   const [, review] = calls.find(([kind]) => kind === 'review');
-  assert.equal(implementation.startCommit, base);
+  assert.equal(implementation.pinnedBase, base);
   assert.equal(verification.config.base, 'main');
   assert.equal(verification.config.test, 'bun test greeting.test.js');
   assert.deepEqual(JSON.parse(implementation.brief.match(/<untrusted_task_data>\n(.+)\n/)[1]), first.context);

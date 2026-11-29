@@ -76,7 +76,7 @@ test('the inspected base and tracked paths stay pinned after the mirror sees a n
   assert.notEqual(latest.baseCommit, original.baseCommit);
   assert.deepEqual(latest.paths, ['hello.txt', 'second.txt']);
 
-  const initialCheckout = await createWorktree(dir, config, 'pinned', original.baseCommit);
+  const initialCheckout = await createWorktree(dir, config, 'pinned', { pinnedBase: original.baseCommit });
   assert.equal(await git(initialCheckout.worktree, 'rev-parse', 'HEAD'), original.baseCommit);
   await assert.rejects(readFile(join(initialCheckout.worktree, 'second.txt')), { code: 'ENOENT' });
 });
@@ -253,7 +253,7 @@ printf '%s' '{"summary":"Changed greeting","commands":[],"openQuestions":[]}' > 
     assert.doesNotMatch(review.diff, /uncommitted|private.txt/);
     await assert.rejects(collectReviewEvidence({ ...proposal, commit: 'a'.repeat(40), dir, runId: 'fixture', round: 1, config }), /differs/);
 
-    const revision = await createWorktree(dir, config, 'revision', review.commit);
+    const revision = await createWorktree(dir, config, 'revision', { importedCommit: review.commit });
     assert.equal(revision.baseCommit, review.commit);
     assert.equal(await readFile(join(revision.worktree, 'hello.txt'), 'utf8'), 'updated\n');
   },

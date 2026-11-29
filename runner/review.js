@@ -138,7 +138,8 @@ export function createReviewStages({
           apiKey,
           model: codexModel,
           codexBin,
-          startCommit: claim.reviewRound ? claim.review?.commit : claim.context?.repository.baseCommit,
+          pinnedBase: claim.reviewRound ? undefined : claim.context?.repository.baseCommit,
+          importedCommit: claim.reviewRound ? claim.review?.commit : undefined,
           brief: `<untrusted_task_data>\n${taskData}\n</untrusted_task_data>\n\n${reviewedBrief}`,
           checkpoint,
         }).catch(runnerFailure);

@@ -98,7 +98,8 @@ export async function inspectImplementationBase(dir, config, startCommit) {
   return { mirror, baseCommit, paths };
 }
 
-export async function createWorktree(dir, config, runId, startCommit) {
+export async function createWorktree(dir, config, runId, { pinnedBase, importedCommit } = {}) {
+  const startCommit = importedCommit ?? pinnedBase;
   const worktree = worktreePath(dir, runId);
   const { mirror, baseCommit } = await inspectImplementationBase(dir, config, startCommit);
   await mkdir(dirname(worktree), { recursive: true, mode: 0o700 });
@@ -107,7 +108,7 @@ export async function createWorktree(dir, config, runId, startCommit) {
   // Host Git may touch this checkout only before Codex runs. After that, treat its .git as untrusted.
   if (startCommit) await git('-C', worktree, 'fetch', '--no-tags', '--', mirror, baseCommit);
   await git('-C', worktree, 'remote', 'remove', 'origin');
-  if (startCommit) await checkoutImportedCommit(worktree, baseCommit);
+  if (importedCommit) await checkoutImportedCommit(worktree, baseCommit);
   else await git('-C', worktree, 'checkout', '--detach', baseCommit);
   return { worktree, baseCommit };
 }
@@ -555,10 +556,10 @@ export async function validateImplementation(worktree, baseCommit) {
   return { worktree, baseCommit, commit, report };
 }
 
-export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint, startCommit }) {
+export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint, pinnedBase, importedCommit }) {
   const relay = await startInferenceRelay({ apiKey, model });
   try {
-    const checkout = await createWorktree(dir, config, runId, startCommit);
+    const checkout = await createWorktree(dir, config, runId, { pinnedBase, importedCommit });
     return await withToolchain(checkout.worktree, config.toolchain, mounts =>
       runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, inference: relay, checkpoint }),
     );
