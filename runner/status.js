@@ -21,6 +21,13 @@ export async function runnerStatus(dir, file) {
     `Elapsed: ${elapsed}s`,
     `Last activity: ${Number.isNaN(activity.getTime()) ? 'unknown' : activity.toISOString()}`,
   ];
+  if (claim.context) {
+    const { task, repository, omitted } = claim.context;
+    lines.push(
+      `Context: ${task.subtasks.length} subtasks, ${task.clarifications.length} owner comments, ${repository.paths.length} tracked paths at ${repository.baseCommit}`,
+    );
+    if (omitted.length) lines.push(`Context limited: ${omitted.join(', ')}`);
+  }
   if (claim.pending === 'implementing' && runId === claim.runId) {
     const log = runLogPath(worktreePath(dir, implementationAttemptId(claim)));
     const info = await lstat(log).catch(error => {
