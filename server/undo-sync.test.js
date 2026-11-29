@@ -10,9 +10,21 @@ import * as store from '../src/core/store.js';
 import * as sync from '../src/core/sync.js';
 
 const nativeFetch = globalThis.fetch;
+const harnessStorage = globalThis.localStorage;
 let dir, server;
 
 beforeEach(async () => {
+  // Sync scans the durable outbox by key, so this fixture must retain staged writes.
+  const entries = new Map();
+  globalThis.localStorage = {
+    get length() {
+      return entries.size;
+    },
+    key: index => [...entries.keys()][index] ?? null,
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  };
   dir = mkdtempSync(join(tmpdir(), 'gr8r-undo-'));
   server = createApp({ dataFile: join(dir, 'state.json'), token: 'test-token' });
   await listenAll(server, 0, ['127.0.0.1']);
@@ -23,6 +35,7 @@ beforeEach(async () => {
 afterEach(async () => {
   clearTimeout(store._saveT);
   globalThis.fetch = nativeFetch;
+  globalThis.localStorage = harnessStorage;
   delete fields['#toasts'];
   delete page.createElement;
   server.closeAllConnections();
