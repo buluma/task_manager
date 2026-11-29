@@ -237,7 +237,7 @@ export function createApp({
     }
     let state;
     try {
-      state = normalizeState(incoming);
+      state = normalizeState(incoming, { previousTasks: current?.state.data.tasks });
     } catch (e) {
       throw new ApiError(400, e.message);
     }
@@ -843,7 +843,8 @@ function readStored(file) {
     try {
       const j = JSON.parse(fs.readFileSync(f, 'utf8'));
       if (!Number.isInteger(j?.rev) || j.rev < 0) throw new Error('invalid stored revision');
-      return { ...j, state: normalizeState(j.state) };
+      // Older saves could contain cycles. Keep them readable so pickup can report them and users can repair them.
+      return { ...j, state: normalizeState(j.state, { allowDependencyCycles: true }) };
     } catch (e) {
       if (e.code !== 'ENOENT') console.error(`ignoring unreadable ${f}: ${e.message}`);
     }

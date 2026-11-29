@@ -1,5 +1,6 @@
 /** Upgrade and validate a workspace before it crosses the storage boundary. */
 import { DEFAULT_PRIOS, PSTAT, ST } from '../src/core/constants.js';
+import { depCycle } from '../src/core/deps.js';
 import { documentUrl } from '../src/core/project-notes.js';
 import { repoName } from '../src/core/projects.js';
 
@@ -70,7 +71,7 @@ function fields(record, path, names) {
   for (const key of names) if (record[key] !== undefined && record[key] !== null) text(record[key], `${path}.${key}`);
 }
 
-export function normalizeState(input) {
+export function normalizeState(input, { allowDependencyCycles = false, previousTasks = [] } = {}) {
   obj(input, 'state');
   obj(input.data, 'data');
   const state = structuredClone(input);
@@ -198,6 +199,18 @@ export function normalizeState(input) {
     }
     fields(t, 'task', ['desc', 'recur', 'estimate']);
     for (const key of ['due', 'start', 'cycle']) date(t[key], `task.${key}`);
+  }
+  if (!allowDependencyCycles) {
+    const tasksById = new Map(d.tasks.map(t => [t.id, t]));
+    const savedDeps = new Map(previousTasks.map(t => [t.id, new Set(t.deps)]));
+    for (const t of d.tasks) {
+      for (const id of t.deps) {
+        // A new cycle must contain at least one edge absent from the saved graph.
+        if (savedDeps.get(t.id)?.has(id)) continue;
+        const cycle = depCycle(d, t, id, tasksById);
+        if (cycle) fail('task.deps', `dependency cycle: ${[t.id, ...cycle].map(id => tasksById.get(id).key).join(' → ')}`);
+      }
+    }
   }
   validateCommentRecords(d.comments);
   for (const key of ['activity', 'notifs', 'events', 'savedViews']) records(d[key], `data.${key}`);

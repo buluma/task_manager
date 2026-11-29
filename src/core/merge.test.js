@@ -248,3 +248,29 @@ test('a moved task is rekeyed when a server-created task took its key', () => {
   assert.ok(state.data.projects.find(p => p.id === 'p1').seq >= 4);
   assert.deepEqual(conflicts, []);
 });
+
+test('opposite dependencies from two writers keep the saved edge and report the dropped local edge', () => {
+  const base = ws([task('t1', { deps: [] }), task('t2', { deps: [] }), task('t3', { deps: [] })], {
+    me: 'm1',
+    members: [{ id: 'm1', name: 'Me' }],
+    projects: [{ id: 'p1', key: 'GR', name: 'Tasks', seq: 3 }],
+  });
+  const mine = copy(base);
+  const theirs = copy(base);
+  mine.data.tasks[0].deps = ['t2', 't3'];
+  mine.data.tasks[1].title = 'Local title';
+  theirs.data.tasks[1].deps = ['t1'];
+  theirs.data.tasks[2].title = 'Saved title';
+
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.deepEqual(
+    state.data.tasks.map(t => t.deps),
+    [['t3'], ['t1'], []],
+  );
+  assert.deepEqual(
+    state.data.tasks.map(t => t.title),
+    ['t1', 'Local title', 'Saved title'],
+  );
+  assert.deepEqual(conflicts, [['data', 'tasks', 't1', 'deps', 't2']]);
+  assert.doesNotThrow(() => normalizeState(state));
+});
