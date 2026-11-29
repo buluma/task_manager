@@ -92,11 +92,11 @@ Use a separate checkout at `~/.local/share/gr8r-runner` and keep it on merged `m
 install -d -m 700 ~/.gr8r/runner
 touch ~/.gr8r/runner/runner.env
 chmod 600 ~/.gr8r/runner/runner.env
-install -d ~/.config/systemd/user
-install -m 644 runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer ~/.config/systemd/user/
-systemd-analyze --user verify ~/.config/systemd/user/gr8r-runner.service ~/.config/systemd/user/gr8r-runner.timer
-systemctl --user daemon-reload
+systemd-analyze --user verify runner/systemd/gr8r-runner.service runner/systemd/gr8r-runner.timer
+systemctl --user link "$PWD/runner/systemd/gr8r-runner.service" "$PWD/runner/systemd/gr8r-runner.timer"
 ```
+
+`systemctl --user link` puts symlinks to the checkout's unit files in `~/.config/systemd/user/`, so the units follow the checkout. After a pull that changes them, run `systemctl --user daemon-reload`.
 
 Put the Gr8r URL and token, CLIProxyAPI settings, and scoped publishing settings described above in `~/.gr8r/runner/runner.env` as `KEY=value` entries. Node 22 also accepts an optional `export` prefix. The service reads only this file and requires mode `600`. Set up the mode-`600` `config.json`, register the runner agents, and preseed the pilot repository's dependency cache before enabling pickup.
 
@@ -104,4 +104,4 @@ Run a manual tick with `systemctl --user start gr8r-runner.service`. When the co
 
 A tick runs the active claim's stages back to back, saving each before the next starts, and re-reads the workspace before each one. It stops when a stage makes no progress (a worker still running, a failed attempt that will retry on a later tick, or an unconfigured stage), when the run finishes or fails, or once it has spent 30 minutes. A stage already started then runs to completion, so a tick can last up to about 30 minutes plus one Codex attempt; check `node runner/index.js status` before stopping it for a deploy. The next task starts on a later tick.
 
-To stop scheduling, run `systemctl --user disable --now gr8r-runner.timer`. Let the active tick finish, or interrupt it and its worker scopes with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`. To roll back, keep the timer disabled, deploy the previously verified runner revision and units, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
+To pause scheduling, for a deploy for example, run `systemctl --user stop gr8r-runner.timer`, and `systemctl --user start gr8r-runner.timer` to resume. Let the active tick finish, or interrupt it and its worker scopes with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`. Don't pause with `disable`: for a linked unit it also removes the link, and a later `enable gr8r-runner.timer` then fails with "Unit file ... does not exist". Use `systemctl --user disable --now gr8r-runner.timer` only to turn the runner off for good. To turn it back on, link and enable it again from the checkout with `systemctl --user enable --now ~/.local/share/gr8r-runner/runner/systemd/gr8r-runner.timer`, then check `systemctl --user list-timers gr8r-runner.timer`. To roll back, keep the timer stopped, deploy the previously verified runner revision, and reload systemd. Keep the runner configuration, claims, and logs so restart recovery can reconcile unfinished work.
