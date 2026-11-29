@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
-import { waitForRelease } from './test-worker.js';
+import { waitForRelease } from './worker-fixture.js';
 import {
   cleanupWorktree,
   codexPrompt,

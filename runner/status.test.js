@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { linuxWorkerIdentity, readClaims, runClaimTick, withClaimLock } from './claims.js';
 import { implementationAttemptId, runCodex, runLogPath, worktreePath } from './implementation.js';
 import { runnerStatus } from './status.js';
-import { waitForRelease } from './test-worker.js';
+import { waitForRelease } from './worker-fixture.js';
 
 const exec = promisify(execFile);
 const cli = new URL('./index.js', import.meta.url);
