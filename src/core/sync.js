@@ -20,6 +20,7 @@ let base = null;
 let displayedBase = null;
 let own = null;
 let durableKey = null;
+let undurable = false;
 let writing = null;
 let legacy = null;
 let restored = false;
@@ -32,6 +33,12 @@ let polling = false;
 
 function remember() {
   return write(SYNC_KEY, { rev, base, pending: null });
+}
+
+function setUndurable(value) {
+  if (undurable === value) return;
+  undurable = value;
+  globalThis.window?.dispatchEvent(new CustomEvent('gr8r:undurable', { detail: value }));
 }
 
 async function readPending() {
@@ -106,6 +113,7 @@ function stageSnapshot(pending, baseline) {
   const save = async () => {
     entry.durable = await replace(key, snapshot, durableKey);
     if (entry.durable) durableKey = key;
+    if (!entry.durable || own === entry) setUndurable(!entry.durable);
   };
   // Start the first write immediately. Serialize subsequent replacements while IndexedDB commits.
   const queued = writing ? writing.then(save) : save();
@@ -222,6 +230,8 @@ export async function push(state) {
       }
       attempted = true;
       const sentOwn = snapshots.find(([key]) => key === own?.key)?.[1];
+      // The memory snapshot supersedes the last stored version even when replacement failed.
+      const supersededKey = sentOwn && sentOwn.key !== durableKey ? durableKey : null;
       const result = fold(snapshots, base);
       const sent = result.state;
       const r = await fetch(URL_STATE, {
@@ -263,8 +273,10 @@ export async function push(state) {
       available = true;
       merged ||= base !== sent || snapshots.some(([key]) => key !== sentOwn?.key);
       let shown = base;
-      if (own?.key === sentOwn?.key) own = null;
-      else if (own) {
+      if (own && own.key === sentOwn?.key) {
+        own = null;
+        setUndurable(false);
+      } else if (own) {
         // A newer edit can undo a field in the just-saved snapshot. Keep those edits when adopting the result.
         shown = withClosedTotals(mergeState(sentOwn?.pending ?? own.base ?? undefined, sent, own.pending).state, saved.closedTotals);
         stageSnapshot(shown, base);
@@ -278,6 +290,7 @@ export async function push(state) {
       // For controls that show whether their change has reached the server (the runner pause in Settings).
       window.dispatchEvent(new Event('gr8r:saved'));
       const keys = snapshots.map(([key]) => key);
+      if (supersededKey) keys.push(supersededKey);
       for (const key of keys) savedKeys.add(key);
       if (savedKeys.has(SYNC_KEY)) legacy = null;
       await remember();
