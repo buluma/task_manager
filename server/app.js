@@ -258,7 +258,7 @@ export function createApp({
     backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: rev + 1, state };
-    writeStored(dataFile, next);
+    writeStored(dataFile, next, readStoredFile);
     current = next;
     if (after !== store) saveClosed(after);
     return json(res, 200, { rev: current.rev, closedTotals: state.data.closedTotals ?? null });
@@ -276,7 +276,7 @@ export function createApp({
     backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: current.rev + 1, state };
-    writeStored(dataFile, next);
+    writeStored(dataFile, next, readStoredFile);
     current = next;
     return result;
   }
@@ -838,21 +838,23 @@ function isFile(file) {
   }
 }
 
-function readStored(file) {
-  for (const f of [file, `${file}.bak`]) {
-    try {
-      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-      if (!Number.isInteger(j?.rev) || j.rev < 0) throw new Error('invalid stored revision');
-      // Older saves could contain cycles. Keep them readable so pickup can report them and users can repair them.
-      return { ...j, state: normalizeState(j.state, { allowDependencyCycles: true }) };
-    } catch (e) {
-      if (e.code !== 'ENOENT') console.error(`ignoring unreadable ${f}: ${e.message}`);
-    }
+function readStoredFile(file) {
+  try {
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Number.isInteger(j?.rev) || j.rev < 0) throw new Error('invalid stored revision');
+    // Older saves could contain cycles. Keep them readable so pickup can report them and users can repair them.
+    return { ...j, state: normalizeState(j.state, { allowDependencyCycles: true }) };
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`ignoring unreadable ${file}: ${e.message}`);
+    return null;
   }
-  return null;
 }
 
-function writeStored(file, value) {
+function readStored(file) {
+  return readStoredFile(file) ?? readStoredFile(`${file}.bak`);
+}
+
+function writeStored(file, value, canRotate = fs.existsSync) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   // Sync the data before the rename and the directory after it, or a power cut can leave an empty state.json.
@@ -863,7 +865,7 @@ function writeStored(file, value) {
   } finally {
     fs.closeSync(fd);
   }
-  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
+  if (canRotate(file)) fs.copyFileSync(file, `${file}.bak`);
   fs.renameSync(tmp, file);
   const dir = fs.openSync(path.dirname(file), 'r');
   try {

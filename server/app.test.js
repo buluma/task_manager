@@ -8,21 +8,29 @@ import { normalizeState } from './state.js';
 
 let dir, server, base, dataFile;
 
+async function startServer() {
+  server = createApp({ dataFile, distDir: path.join(dir, 'dist') });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+}
+
+async function stopServer() {
+  // Several tests leave response bodies unread; Bun's close() waits on those sockets where Node's does not.
+  server.closeAllConnections();
+  await new Promise(r => server.close(r));
+}
+
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gr8r-'));
   fs.mkdirSync(path.join(dir, 'dist'));
   fs.writeFileSync(path.join(dir, 'dist', 'index.html'), '<h1>app</h1>');
   fs.writeFileSync(path.join(dir, 'dist', 'a.js'), 'x');
   dataFile = path.join(dir, 'data', 'state.json');
-  server = createApp({ dataFile, distDir: path.join(dir, 'dist') });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${server.address().port}`;
+  await startServer();
 });
 
 afterEach(async () => {
-  // Several tests leave response bodies unread; Bun's close() waits on those sockets where Node's does not.
-  server.closeAllConnections();
-  await new Promise(r => server.close(r));
+  await stopServer();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -120,12 +128,78 @@ for (const repair of ['REST', 'PUT']) {
 test('state survives a restart and the previous revision is kept as a backup', async () => {
   await put({ baseRev: 0, state });
   await put({ baseRev: 1, state: workspace([]) });
-  assert.ok(fs.existsSync(`${dataFile}.bak`));
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8')), { rev: 1, state });
   const again = createApp({ dataFile, distDir: path.join(dir, 'dist') });
   await new Promise(r => again.listen(0, '127.0.0.1', r));
   const body = await (await fetch(`http://127.0.0.1:${again.address().port}/api/state`)).json();
   await new Promise(r => again.close(r));
   assert.equal(body.rev, 2);
+});
+
+test('a primary holding a dependency cycle from an older save still rotates into the backup', async () => {
+  await stopServer();
+  const legacy = workspace(['A', 'B'].map((id, i) => ({ id, key: `GR-${i + 1}`, title: id, status: 'todo', project: 'p1' })));
+  legacy.data.tasks[0].deps = ['B'];
+  legacy.data.tasks[1].deps = ['A'];
+  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state: legacy }));
+  await startServer();
+  const loaded = await (await fetch(`${base}/api/state`)).json();
+  loaded.state.data.tasks[0].title = 'Edited A';
+  assert.equal((await put({ baseRev: loaded.rev, state: loaded.state })).status, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8')), { rev: 1, state: legacy });
+});
+
+async function recoverWorkspace() {
+  await stopServer();
+  const recovered = workspace([{ ...state.data.tasks[0], title: 'Precious task' }]);
+  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  fs.writeFileSync(dataFile, '{"rev": 7, "state": {"data": {"tas');
+  fs.writeFileSync(`${dataFile}.bak`, JSON.stringify({ rev: 6, state: recovered }));
+  await startServer();
+  const response = await fetch(`${base}/api/state`);
+  assert.equal(response.status, 200);
+  const saved = await response.json();
+  assert.deepEqual(saved, { rev: 6, state: recovered });
+  return saved;
+}
+
+test('the first save after recovery preserves a readable workspace backup', async () => {
+  const recovered = await recoverWorkspace();
+  const response = await put({ baseRev: recovered.rev, state: recovered.state });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).rev, 7);
+  const backup = JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8'));
+  assert.ok(backup.rev >= recovered.rev);
+  assert.deepEqual(backup.state, recovered.state);
+});
+
+test('an interrupted first save after recovery leaves the workspace loadable on restart', async () => {
+  const recovered = await recoverWorkspace();
+  const { renameSync } = fs;
+  let failed = false;
+  const rename = mock.method(fs, 'renameSync', (from, to) => {
+    if (!failed && to === dataFile) {
+      failed = true;
+      throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
+    }
+    return renameSync(from, to);
+  });
+  try {
+    const response = await put({ baseRev: recovered.rev, state: recovered.state });
+    assert.equal(response.status, 500);
+    assert.ok(failed);
+  } finally {
+    rename.mock.restore();
+  }
+  await stopServer();
+  await startServer();
+  const response = await fetch(`${base}/api/state`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), recovered);
+  const stale = await put({ baseRev: 0, state: recovered.state });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(await stale.json(), { rev: recovered.rev });
 });
 
 test('a save is flushed to disk before it replaces the previous file', async () => {
