@@ -317,7 +317,13 @@ test('comment search follows the selected workspace and excludes archived tasks'
 });
 
 test("an image pasted or dropped into a comment box is uploaded and put into that task's draft as markdown", async () => {
-  const box = Object.assign(new El('', { in: 'draft', id: 't1' }), { value: 'look', setSelectionRange() {} });
+  let inserted;
+  const box = Object.assign(new El('', { in: 'draft', id: 't1' }), {
+    value: 'look',
+    setSelectionRange() {
+      inserted.resolve();
+    },
+  });
   const other = Object.assign(new El('', { in: 'draft', id: 't2' }), { value: '', setSelectionRange() {} });
   page.root = new El('', {}, [other, box]);
   S.ui.drafts = { t1: 'look' };
@@ -332,11 +338,11 @@ test("an image pasted or dropped into a comment box is uploaded and put into tha
     for (const fn of listeners[type] || []) fn({ target: box, preventDefault: () => (prevented = true), ...e });
     return prevented;
   };
-  const settle = () => new Promise(r => setTimeout(r, 0));
   try {
     assert.equal(fire('paste', { clipboardData: { files: [] } }), false, 'pasting text is left to the browser');
+    inserted = Promise.withResolvers();
     assert.equal(fire('paste', { clipboardData: { files: [{ name: 'shot.png', type: 'image/png', size: 10 }] } }), true);
-    await settle();
+    await inserted.promise;
     assert.equal(S.ui.drafts.t1, 'look\n![shot.png](/files/shot.png)');
     assert.equal(box.value, S.ui.drafts.t1);
     assert.equal(other.value, '', "another task's box is untouched");
@@ -345,8 +351,9 @@ test("an image pasted or dropped into a comment box is uploaded and put into tha
       { name: 'x.svg', type: 'image/svg+xml', size: 10 },
       { name: 'b.webp', type: 'image/webp', size: 10 },
     ];
+    inserted = Promise.withResolvers();
     assert.equal(fire('drop', { dataTransfer: { files: dropped, types: ['Files'] } }), true);
-    await settle();
+    await inserted.promise;
     assert.equal(S.ui.drafts.t1, 'look\n![shot.png](/files/shot.png)\n![b.webp](/files/b.webp)');
     assert.deepEqual(sent, [
       ['/api/files', 'image/png', 'shot.png'],
@@ -366,6 +373,16 @@ test("an image pasted or dropped into the description editor is uploaded and add
     ...emptyWorkspace(),
     tasks: [{ id: 't1', key: 'GR-1', project: 'p1', title: 'x', status: 'todo', desc: '<p>look</p>', subtasks: [], deps: [], labels: [], order: 1 }],
   };
+  let inserted;
+  let description = S.data.tasks[0].desc;
+  Object.defineProperty(S.data.tasks[0], 'desc', {
+    enumerable: true,
+    get: () => description,
+    set(value) {
+      description = value;
+      inserted.resolve();
+    },
+  });
   const sent = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (route, init) => {
@@ -377,11 +394,11 @@ test("an image pasted or dropped into the description editor is uploaded and add
     for (const fn of listeners[type] || []) fn({ target: ed, preventDefault: () => (prevented = true), ...e });
     return prevented;
   };
-  const settle = () => new Promise(r => setTimeout(r, 0));
   try {
     assert.equal(fire('paste', { clipboardData: { files: [] } }), false, 'pasting text is left to the browser');
+    inserted = Promise.withResolvers();
     assert.equal(fire('paste', { clipboardData: { files: [{ name: 'shot.png', type: 'image/png', size: 10 }] } }), true);
-    await settle();
+    await inserted.promise;
     // the editor is not focused here, so the image goes at the end
     assert.equal(S.data.tasks[0].desc, '<p>look</p><p><img src="/files/shot.png" alt="shot.png" loading="lazy"></p>');
     const dropped = [
@@ -389,8 +406,9 @@ test("an image pasted or dropped into the description editor is uploaded and add
       { name: 'b.webp', type: 'image/webp', size: 10 },
     ];
     assert.equal(fire('dragover', { dataTransfer: { types: ['Files'] } }), true);
+    inserted = Promise.withResolvers();
     assert.equal(fire('drop', { dataTransfer: { files: dropped, types: ['Files'] } }), true);
-    await settle();
+    await inserted.promise;
     assert.match(S.data.tasks[0].desc, /<p><img src="\/files\/b.webp" alt="b.webp" loading="lazy"><\/p>$/);
     assert.deepEqual(sent, [
       ['/api/files', 'image/png', 'shot.png'],
