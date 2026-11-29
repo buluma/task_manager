@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
 import { loadRepoEnv } from '../server/env.js';
-import { runClaimTick, withClaimLock } from './claims.js';
+import { runClaimStages, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
 import { createPublishRouter, publishRepos } from './publish.js';
 import { createClaude, createReviewStages } from './review.js';
@@ -65,7 +65,8 @@ async function main() {
     return res.json();
   }
 
-  await withClaimLock(claims, async () => {
+  // Each stage gets a fresh copy of the workspace, because the previous stage may have moved or commented on the task.
+  const tickInput = async () => {
     const {
       state: { data },
     } = await api('/api/state');
@@ -93,7 +94,7 @@ async function main() {
         })
       : {};
     if (publishToken) Object.assign(stages, createPublishRouter({ dir, repos, token: publishToken, routeFor, api }));
-    await runClaimTick(claims, {
+    return {
       tasks: data.tasks,
       async queue() {
         const { labels } = await api('/api/labels');
@@ -112,8 +113,9 @@ async function main() {
       notify,
       notifyReview: notice => api('/api/notifications', notice, 'POST', 'Claude'),
       stages,
-    });
-  });
+    };
+  };
+  await withClaimLock(claims, () => runClaimStages(claims, tickInput));
 }
 
 main().catch(error => {

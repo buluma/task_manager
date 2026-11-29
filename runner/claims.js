@@ -233,3 +233,21 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
   );
   return result ? complete(result) : claim;
 }
+
+const CHAIN_BUDGET_MS = 30 * 60_000;
+
+// runClaimTick finishes at most one stage and checkpoints it. Running the next stage in the same tick removes the wait for the
+// next timer, and restart recovery is unchanged because every stage is still saved before the next one starts. Stop when nothing
+// moved (a worker still running, a failed attempt whose retries should wait for later ticks, or a stage that is not configured),
+// when the run is over, or once the budget is spent, so a tick, and a deploy waiting for it, stays bounded. `input` is called
+// before each stage so the stage sees the workspace as the previous one left it.
+export async function runClaimStages(file, input, { budgetMs = CHAIN_BUDGET_MS, now = Date.now } = {}) {
+  const started = now();
+  for (;;) {
+    const [, before] = activeClaim(await readClaims(file)) ?? [];
+    const claim = await runClaimTick(file, await input());
+    if (!claim || final(claim)) return claim;
+    const moved = !before || claim.runId !== before.runId || claim.phase !== before.phase || claim.reviewRound !== before.reviewRound;
+    if (!moved || now() - started >= budgetMs) return claim;
+  }
+}
