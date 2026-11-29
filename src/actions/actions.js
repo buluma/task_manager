@@ -5,7 +5,7 @@ import { $, $$, TODAY, addD, dOff, esc, fmtDate, iso, parse, uid } from '../core
 import { PR, PSTAT, toggleLabel } from '../core/constants.js';
 import { adoptPriorities, defaultPriority } from '../core/priorities.js';
 import { adoptLabels } from '../core/labels.js';
-import { revertState } from '../core/merge.js';
+import { equalStateValue, revertState } from '../core/merge.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
@@ -69,13 +69,12 @@ export function createTask(f) {
   fxSet({ added: t.id });
   return t;
 }
-/* Returns the toasts to show: the next occurrence, when completing a repeating task scheduled one. */
+/* Returns the next occurrence when completing a repeating task scheduled one. */
 export function applyPatch(t, patch) {
   const { changed, next } = changeTask(D(), t, patch, asMe());
   if (t.status === 'done' && changed.some(c => c.field === 'status')) fxSet({ done: t.id });
-  if (!next) return [];
-  fxSet({ added: next.id });
-  return [`Next “${t.title}” scheduled for ${fmtDate(next.due)}`];
+  if (next) fxSet({ added: next.id });
+  return next;
 }
 export function updateTask(id, patch) {
   if (id === '__form') {
@@ -85,13 +84,15 @@ export function updateTask(id, patch) {
   }
   const t = task(id);
   if (!t) return;
-  let msgs = [];
+  let next;
   if (
     mutate(() => {
-      msgs = applyPatch(t, patch);
-    })
+      next = applyPatch(t, patch);
+    }) &&
+    next
   )
-    msgs.forEach(m => toast(m, { kind: 'info' }));
+    toast(`Next “${t.title}” scheduled for ${fmtDate(next.due)}`, { kind: 'info' });
+  return next;
 }
 export function confirmDlg(o) {
   S.ui.confirmText = '';
@@ -395,10 +396,29 @@ A.toggleDrawerFull = () => {
 A.toggleDone = el => {
   const t = task(el.dataset.id);
   if (!t) return;
-  const wasDone = t.status === 'done';
+  const previousStatus = t.status;
   S.ui.pop = null;
-  updateTask(t.id, { status: wasDone ? (t.prevStatus && t.prevStatus !== 'done' ? t.prevStatus : 'todo') : 'done' });
-  if (!wasDone) toast(`Completed “${t.title}”`, { action: 'Undo', onAction: () => updateTask(t.id, { status: t.prevStatus || 'todo' }) });
+  if (previousStatus === 'done') {
+    updateTask(t.id, { status: t.prevStatus && t.prevStatus !== 'done' ? t.prevStatus : 'todo' });
+    return;
+  }
+  const next = updateTask(t.id, { status: 'done' });
+  const created = next && structuredClone(next);
+  toast(`Completed “${t.title}”`, {
+    action: 'Undo',
+    onAction: () =>
+      mutate(() => {
+        const current = task(t.id);
+        if (current) applyPatch(current, { status: previousStatus || 'todo' });
+        if (
+          created &&
+          equalStateValue(task(created.id), created) &&
+          !commentsOf(created.id).length &&
+          !D().tasks.some(other => other.deps?.includes(created.id))
+        )
+          deleteTasks([created.id]);
+      }),
+  });
 };
 A.toggleFavTask = el => {
   const t = task(el.dataset.id);
