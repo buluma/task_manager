@@ -358,10 +358,82 @@ test('closeMergedReviews moves Review tasks whose PR merged to Done, once, and t
   }
 });
 
+for (const [scenario, patch] of [
+  ['the repo changes', { repo: 'new/b' }],
+  ['the repo is cleared', { repo: null }],
+  ['the project is archived', { archived: true }],
+  ['the project is unchanged', null],
+]) {
+  test(`syncProjectPrs rechecks routing when ${scenario} during the lookup`, async () => {
+    const started = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const pr = { ref: 'old/a#7', url: 'https://github.com/old/a/pull/7', title: 'Fix AA-1', body: '', branch: 'aa-1', state: 'merged' };
+    await stopServer();
+    server = createApp({
+      dataFile,
+      distDir: path.join(dir, 'dist'),
+      prStates: async refs => Object.fromEntries(refs.map(ref => [ref, 'merged'])),
+      pulls: async repo => {
+        started.resolve(repo);
+        return gate.promise;
+      },
+      token: 'test',
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+
+    const initial = workspace([{ id: 't1', key: 'AA-1', title: 'Task', status: 'review', project: 'p1' }]);
+    Object.assign(initial.data.projects[0], { key: 'AA', repo: 'old/a' });
+    const seeded = await put({ baseRev: 0, state: initial });
+    assert.equal(seeded.status, 200, await seeded.text());
+
+    const finder = server.syncProjectPrs();
+    try {
+      assert.equal(await started.promise, 'old/a');
+      if (patch) {
+        const response = await fetch(`${base}/api/projects/AA`, {
+          method: 'PATCH',
+          headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        assert.equal(response.status, 200);
+      }
+    } finally {
+      gate.resolve([pr]);
+      await finder;
+    }
+    await server.closeMergedReviews();
+
+    const {
+      state: { data },
+    } = await (await fetch(`${base}/api/state`)).json();
+    const seenFile = path.join(path.dirname(dataFile), 'pr-seen.json');
+    assert.deepEqual(
+      {
+        comments: data.comments.map(c => [c.task, c.text]),
+        status: data.tasks[0].status,
+        seen: fs.existsSync(seenFile) ? JSON.parse(fs.readFileSync(seenFile, 'utf8')).repos['old/a'] : undefined,
+      },
+      patch
+        ? { comments: [], status: 'review', seen: undefined }
+        : {
+            comments: [['t1', `PR: ${pr.url}`]],
+            status: 'done',
+            seen: { [pr.ref]: 'merged' },
+          },
+    );
+  });
+}
+
 test('syncProjectPrs links PRs that name a task in the project repo, moves a task to Review when its PR opens, and reports a close', async () => {
   let list = [];
   const asked = [];
-  const pulls = async repo => (asked.push(repo), repo === 'o/r' ? list : null);
+  const pulls = async repo => {
+    asked.push(repo);
+    if (repo === 'o/r') return list;
+    if (repo === 'o/other') return [{ ref: 'o/other#1', state: 'open', title: 'Unrelated change', body: '', branch: 'unrelated' }];
+    return null;
+  };
   const app = createApp({ dataFile, distDir: path.join(dir, 'dist'), prStates: async () => ({}), pulls, now: () => new Date(2026, 9, 22, 9) });
   await new Promise(r => app.listen(0, '127.0.0.1', r));
   const at = `http://127.0.0.1:${app.address().port}`;
@@ -378,6 +450,7 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
         { id: 'p1', key: 'AA', name: 'A', repo: 'o/r' },
         { id: 'p2', key: 'BB', name: 'B', repo: 'o/gone' },
         { id: 'p3', key: 'CC', name: 'C' },
+        { id: 'p4', key: 'DD', name: 'D', repo: 'o/other' },
       ],
       tasks: [task('t1', 'AA-1', 'progress'), task('t2', 'AA-2', 'todo'), task('t3', 'AA-3', 'done'), task('t4', 'AA-4', 'progress')],
       comments: [],
@@ -391,9 +464,9 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
     });
 
     // first look at a repo: link what names a task, move nothing
-    list = [pr(1, 'open', 'fix (AA-1)'), pr(2, 'merged', 'old work', 'Implements AA-3.')];
+    list = [pr(1, 'open', 'fix (AA-1)'), pr(2, 'merged', 'old work', 'Implements AA-3.'), pr(5, 'open', 'Unrelated change')];
     assert.deepEqual((await app.syncProjectPrs()).sort(), ['linked AA-1 to o/r#1', 'linked AA-3 to o/r#2']);
-    assert.deepEqual(asked.sort(), ['o/gone', 'o/r']);
+    assert.deepEqual(asked.sort(), ['o/gone', 'o/other', 'o/r']);
     let d = await read();
     assert.deepEqual(
       d.comments.map(c => [c.task, c.text]),
@@ -408,7 +481,7 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
     );
     assert.equal(d.notifs.length, 0);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(path.dirname(dataFile), 'pr-seen.json'), 'utf8')), {
-      repos: { 'o/r': { 'o/r#1': 'open', 'o/r#2': 'merged' } },
+      repos: { 'o/r': { 'o/r#1': 'open', 'o/r#2': 'merged', 'o/r#5': 'open' }, 'o/other': { 'o/other#1': 'open' } },
     });
 
     // later: #1 closed unmerged, #3 opened for AA-2, #4 opened and merged between two looks for AA-4

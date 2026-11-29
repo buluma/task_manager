@@ -730,57 +730,62 @@ export function createApp({
   async function syncProjectPrs() {
     if (!current) return [];
     const repos = new Map();
-    for (const p of current.state.data.projects) if (p.repo && !p.archived) repos.set(p.repo, [...(repos.get(p.repo) || []), p.key]);
-    if (!repos.size) return [];
-    const listed = [];
-    for (const [repo, keys] of repos) {
-      const list = await pulls(repo);
-      if (list) listed.push({ repo, keys, list });
+    for (const p of current.state.data.projects) {
+      if (p.repo && !p.archived) repos.set(p.repo, [...(repos.get(p.repo) || []), p.id]);
     }
-    if (!listed.length) return [];
-    const seen = readSeen();
-    // read the state now, after the waits, and change it without another one
-    const data = current.state.data;
-    const work = [];
-    for (const { repo, keys, list } of listed) {
+    const done = [];
+    for (const [repo, projectIds] of repos) {
+      const list = await pulls(repo);
+      if (!list) continue;
+
+      // Recheck routing and apply this repo's results without yielding again.
+      const data = current.state.data;
+      const projects = data.projects.filter(p => projectIds.includes(p.id) && p.repo === repo && !p.archived);
+      if (!projects.length) continue;
+
+      const seen = readSeen();
       const before = seen.repos[repo];
+      const work = [];
       for (const pr of list) {
         const event = before ? prEvent(before[pr.ref], pr.state) : null;
-        for (const key of keys.flatMap(k => prKeysIn(pr, k))) {
-          const t = data.tasks.find(x => x.key === key && !x.archived);
-          if (!t) continue;
-          const link = !existingPrLink(data, t, pr.url);
-          const open = !['done', 'cancelled'].includes(t.status);
-          if (link || (event && open)) work.push({ key, id: t.id, pr, link, event: open ? event : null });
+        for (const project of projects) {
+          for (const key of prKeysIn(pr, project.key)) {
+            const t = data.tasks.find(x => x.key === key && x.project === project.id && !x.archived);
+            if (!t) continue;
+            const link = !existingPrLink(data, t, pr.url);
+            const open = !['done', 'cancelled'].includes(t.status);
+            if (link || (event && open)) work.push({ key, id: t.id, pr, link, event: open ? event : null });
+          }
         }
       }
+      if (work.length)
+        done.push(
+          ...asGitHub((d, p, today, t) =>
+            work.flatMap(w => {
+              const lines = [];
+              const task = d.tasks.find(x => x.id === w.id);
+              const notify = (text, snippet) =>
+                (d.notifs ??= []).push({ id: 'n' + rand(), type: 'update', by: d.actor, task: w.id, text, snippet, at: t, read: false });
+              if (w.link && linkPr(d, task, w.pr.url, t, { notify: false }).created) {
+                lines.push(`linked ${w.key} to ${w.pr.ref}`);
+              }
+              if (w.event === 'opened') {
+                const move = ['backlog', 'todo', 'progress'].includes(task.status);
+                if (move) changeTask(d, task, { status: 'review' }, changeCtx(d, t));
+                notify(move ? 'moved to Review' : 'PR opened', `${w.pr.ref} opened`);
+                lines.push(`${w.key}: ${w.pr.ref} opened${move ? ', moved to Review' : ''}`);
+              }
+              if (w.event === 'closed') {
+                notify('PR closed without merging', w.pr.ref);
+                lines.push(`${w.key}: ${w.pr.ref} closed without merging`);
+              }
+              return lines;
+            }),
+          ),
+        );
       seen.repos[repo] = Object.fromEntries(list.map(pr => [pr.ref, pr.state]));
+      writeSeen(seen);
     }
-    const done = work.length
-      ? asGitHub((d, p, today, t) =>
-          work.flatMap(w => {
-            const lines = [];
-            const task = d.tasks.find(x => x.id === w.id);
-            const notify = (text, snippet) =>
-              (d.notifs ??= []).push({ id: 'n' + rand(), type: 'update', by: d.actor, task: w.id, text, snippet, at: t, read: false });
-            if (w.link && linkPr(d, task, w.pr.url, t, { notify: false }).created) {
-              lines.push(`linked ${w.key} to ${w.pr.ref}`);
-            }
-            if (w.event === 'opened') {
-              const move = ['backlog', 'todo', 'progress'].includes(task.status);
-              if (move) changeTask(d, task, { status: 'review' }, changeCtx(d, t));
-              notify(move ? 'moved to Review' : 'PR opened', `${w.pr.ref} opened`);
-              lines.push(`${w.key}: ${w.pr.ref} opened${move ? ', moved to Review' : ''}`);
-            }
-            if (w.event === 'closed') {
-              notify('PR closed without merging', w.pr.ref);
-              lines.push(`${w.key}: ${w.pr.ref} closed without merging`);
-            }
-            return lines;
-          }),
-        )
-      : [];
-    writeSeen(seen);
     return done;
   }
 
