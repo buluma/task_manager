@@ -2,6 +2,7 @@
    actions.js pulls in the whole UI: it gets the Vite-only icon module as an empty one, and the few browser globals
    it touches as inert stubs, so render calls run and draw nothing. Needs Bun (a runtime plugin) or Node 22.15+ (module.registerHooks). */
 import * as nodeModule from 'node:module';
+import { descriptionTemplate } from './description-dom.js';
 
 if (globalThis.Bun) {
   globalThis.Bun.plugin({
@@ -27,7 +28,7 @@ export const page = { root: null };
 const document = new Proxy(inert, {
   get: (_, k) => {
     if (k === 'addEventListener') return (type, fn) => (listeners[type] ??= []).push(fn);
-    if (k === 'createElement' && page.createElement) return page.createElement;
+    if (k === 'createElement') return tag => (tag === 'template' ? descriptionTemplate() : (page.createElement?.(tag) ?? inert));
     if (k === 'querySelector') return sel => fields[sel] ?? page.root?.querySelector(sel) ?? inert;
     if (k === 'querySelectorAll') return sel => (page.root ? page.root.querySelectorAll(sel) : []);
     return inert;

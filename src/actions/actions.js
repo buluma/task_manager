@@ -9,6 +9,7 @@ import { equalStateValue, revertState } from '../core/merge.js';
 import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject } from '../core/archive.js';
 import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
+import { descriptionForEdit, safeDescription } from '../core/description.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, defaultDates, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
@@ -504,12 +505,11 @@ A.delTask = el => {
 A.editTask = el => {
   const t = task(el.dataset.id);
   if (!t) return;
+  const description = descriptionForEdit(t.desc);
   S.ui.form = {
     title: t.title,
-    desc: (t.desc || '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
+    desc: description.value,
+    description,
     project: t.project,
     status: t.status,
     assignee: t.assignee,
@@ -605,14 +605,9 @@ A.submitTask = () => {
     if (
       !mutate(() => {
         applyPatch(t, base);
-        if (
-          f.desc !==
-          (t.desc || '')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-        )
-          t.desc = f.desc ? `<p>${esc(f.desc)}</p>` : '';
+        if (f.desc !== f.description.value) {
+          t.desc = f.description.markup ? safeDescription(f.desc) : f.desc ? `<p>${esc(f.desc)}</p>` : '';
+        }
       })
     )
       return;
