@@ -1,0 +1,4 @@
+{
+  "routine": { "review": "claude-opus-5-5", "implementation": "gpt-6.2-sol" },
+  "complex": { "review": "claude-opus-5-5", "implementation": "gpt-6.2-sol" }
+}

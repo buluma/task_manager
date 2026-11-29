@@ -45,9 +45,15 @@ export function appPage(value) {
   return url.origin + url.pathname;
 }
 
+function modelsText({ mode, route, reason, review, implementation, proposed }) {
+  const lines = [`Routing: ${mode}`, `Route: ${route ? `${route} (${reason})` : 'none'}`, `Review: ${review}`, `Implementation: ${implementation}`];
+  if (proposed) lines.push(`Routing on would use: review ${proposed.review}, implementation ${proposed.implementation}`);
+  return lines.join('\n');
+}
+
 // The PR body stands on its own: what was asked (Claude's brief), what changed (Codex's report) and the review.
 export function prBody({ task, claim, commit, test, marker, app }) {
-  const { brief, implementation, review } = claim;
+  const { brief, implementation, review, models } = claim;
   const { summary, commands, openQuestions } = implementation.report;
   const parts = [`Implements ${task.key}.`];
   if (app) parts.push(`Gr8r task: ${linkTo(app, 'task', task.key)}`);
@@ -71,8 +77,9 @@ export function prBody({ task, claim, commit, test, marker, app }) {
     '## Review (Claude)',
     `Claude approved commit \`${commit}\` after an independent test rerun passed. Test output and the full evidence are on the Gr8r task.`,
     quoted(`Test command: ${test}\n\n${review.notes}`),
-    marker,
   );
+  if (models) parts.push('## Models', quoted(modelsText(models)));
+  parts.push(marker);
   return parts.join('\n\n');
 }
 

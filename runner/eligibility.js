@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
 import { scaleOf } from '../src/core/priorities.js';
 import { repoName } from '../src/core/projects.js';
+import { ROUTING_MODES } from './routing.js';
 
 export const READY_LABEL = 'agent-ready';
 
@@ -33,6 +34,8 @@ export async function readConfig(path) {
     const postInstall = entry?.toolchain?.postInstall;
     if (postInstall !== undefined && (typeof postInstall !== 'string' || !postInstall.trim() || postInstall.length > 1000))
       throw new Error(`Invalid runner toolchain for ${key}: postInstall must be a non-empty command of at most 1000 characters`);
+    if (entry?.routing !== undefined && !ROUTING_MODES.includes(entry.routing))
+      throw new Error(`Invalid runner routing for ${key}: expected ${ROUTING_MODES.map(mode => `"${mode}"`).join(', ')}`);
     if (
       !/^[A-Z][A-Z0-9]{1,5}$/.test(key) ||
       !entry ||
