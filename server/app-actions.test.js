@@ -171,6 +171,40 @@ test('due-date grouping keeps closed past-due tasks in Past', async () => {
   );
 });
 
+test('due-date groups place today, tomorrow and eight days out in separate groups', async () => {
+  const { groupTasks } = await import('../src/shell/view-engine.js');
+  const today = { due: dOff(0), status: 'todo' };
+  const tomorrow = { due: dOff(1), status: 'todo' };
+  const later = { due: dOff(8), status: 'todo' };
+  assert.deepEqual(
+    groupTasks([today, tomorrow, later], 'due').map(({ name, tasks }) => ({ name, tasks })),
+    [
+      { name: 'Today', tasks: [today] },
+      { name: 'Next 7 days', tasks: [tomorrow] },
+      { name: 'Later', tasks: [later] },
+    ],
+  );
+});
+
+test('the next seven days due filter includes today', async () => {
+  const { matchF } = await import('../src/shell/view-engine.js');
+  assert.equal(matchF({ due: dOff(0), status: 'todo' }, { f: 'due', op: 'is', v: ['week'] }), true);
+});
+
+test('due-date groups separate overdue open tasks from past-due closed tasks', async () => {
+  const { groupTasks } = await import('../src/shell/view-engine.js');
+  const open = { due: dOff(-1), status: 'todo' };
+  const done = { due: dOff(-1), status: 'done' };
+  const cancelled = { due: dOff(-1), status: 'cancelled' };
+  assert.deepEqual(
+    groupTasks([open, done, cancelled], 'due').map(({ key, tasks }) => [key, tasks]),
+    [
+      ['overdue', [open]],
+      ['past', [done, cancelled]],
+    ],
+  );
+});
+
 test('board columns keep the order the view sorts them in', async () => {
   const { applyView } = await import('../src/shell/view-engine.js');
   const { boardHtml } = await import('../src/views/board.js');

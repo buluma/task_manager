@@ -160,6 +160,11 @@ export function groupTasks(ts, g) {
   groups.forEach(G => {
     G.tasks = ts.filter(t => {
       if (g === 'assignee') return (t.assignee || 'none') === G.key;
+      if (g === 'due' && G.key === 'week') {
+        if (!t.due) return false;
+        const n = diffD(parse(t.due), TODAY);
+        return n >= 1 && n <= 7;
+      }
       if (g === 'due') return matchF(t, { f: 'due', op: 'is', v: [G.key] });
       return t[g] === G.key;
     });
