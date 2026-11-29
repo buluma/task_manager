@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeState } from './merge.js';
+import { addTask, changeTask } from './tasks.js';
+import { normalizeState } from '../../server/state.js';
 
 const task = (id, extra = {}) => ({ id, key: `GR-${id.slice(1)}`, project: 'p1', title: id, status: 'todo', labels: [], ...extra });
 const ws = (tasks, extra = {}) => ({
@@ -147,4 +149,53 @@ test('a cycle roll made by both the tab and the server is counted once', async (
   const t = state.data.tasks[0];
   assert.deepEqual([t.cycle, t.carried, t.past], ['2026-10-12', 1, ['2026-10-05']]);
   assert.equal(state.data.tasks[1].title, 'edited in the tab');
+});
+
+function moveSeed(tasks) {
+  return normalizeState(
+    ws(tasks, {
+      projects: [
+        { id: 'p1', key: 'GR', name: 'Great', seq: 2 },
+        { id: 'p2', key: 'OT', name: 'Other', seq: 2 },
+      ],
+      members: [{ id: 'm1', name: 'Owner' }],
+      me: 'm1',
+      projOrder: ['p1', 'p2'],
+    }),
+  );
+}
+
+function branchCtx(branch) {
+  let next = 0;
+  return { now: Date.UTC(2026, 10, 29), newId: prefix => `${prefix}-${branch}-${++next}` };
+}
+
+test('tasks moved on both sides keep distinct keys', () => {
+  const base = moveSeed([task('o1', { key: 'OT-1', project: 'p2' }), task('o2', { key: 'OT-2', project: 'p2' })]);
+  const mine = copy(base);
+  const theirs = copy(base);
+  changeTask(mine.data, mine.data.tasks[0], { project: 'p1' }, branchCtx('mine'));
+  changeTask(theirs.data, theirs.data.tasks[1], { project: 'p1' }, branchCtx('theirs'));
+
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.doesNotThrow(() => normalizeState(state));
+  assert.equal(state.data.tasks.find(t => t.id === 'o2').key, 'GR-3');
+  assert.equal(state.data.tasks.find(t => t.id === 'o1').key, 'GR-4');
+  assert.ok(state.data.projects.find(p => p.id === 'p1').seq >= 4);
+  assert.deepEqual(conflicts, []);
+});
+
+test('a moved task is rekeyed when a server-created task took its key', () => {
+  const base = moveSeed([task('t1', { key: 'GR-2' }), task('o1', { key: 'OT-1', project: 'p2' })]);
+  const mine = copy(base);
+  const theirs = copy(base);
+  changeTask(mine.data, mine.data.tasks[1], { project: 'p1' }, branchCtx('mine'));
+  const added = addTask(theirs.data, theirs.data.projects[0], { title: 'Server task' }, branchCtx('theirs'));
+
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.doesNotThrow(() => normalizeState(state));
+  assert.equal(state.data.tasks.find(t => t.id === added.id).key, 'GR-3');
+  assert.equal(state.data.tasks.find(t => t.id === 'o1').key, 'GR-4');
+  assert.ok(state.data.projects.find(p => p.id === 'p1').seq >= 4);
+  assert.deepEqual(conflicts, []);
 });
