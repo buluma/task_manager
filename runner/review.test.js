@@ -35,6 +35,7 @@ async function runner(
     liveRoute = route,
     routing,
     mapping = routes,
+    requestLimit,
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-review-'));
@@ -59,6 +60,7 @@ async function runner(
       dir,
       routeFor: () => live.route,
       codexModel: 'gpt-configured',
+      requestLimit,
       routes: live.mapping,
       log: line => logs.push(line),
       workspace,
@@ -136,6 +138,16 @@ test('routing on gives a complex task the complex models', async t => {
   await tick();
   assert.equal((await tick()).phase, 'approved');
   assert.deepEqual(models(calls), { implementation: ['gpt-6.2-sol'], review: ['claude-opus-5-5'] });
+});
+
+test('the configured inference request limit reaches Codex, and is left to the relay default when unset', async t => {
+  for (const requestLimit of [200, undefined]) {
+    const { tick, calls } = await runner(t, { requestLimit });
+    await tick();
+    await tick();
+    const [, input] = calls.find(([kind]) => kind === 'codex');
+    assert.equal(input.requestLimit, requestLimit);
+  }
 });
 
 test('shadow routing keeps the configured pair and logs the models routing would use', async t => {

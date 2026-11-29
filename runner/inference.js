@@ -7,7 +7,10 @@ import { pipeline } from 'node:stream/promises';
 
 const ENDPOINT = 'http://127.0.0.1:8317/v1/responses';
 const MAX_REQUEST = 8 * 1024 * 1024;
-const REQUEST_LIMIT = 64;
+// A stop for a runaway worker, not a cost control: a task that runs its tests many times (GR8R-184's ten-run check)
+// needed more than the earlier 64. GR8R_RUNNER_REQUEST_LIMIT overrides it (runner/index.js).
+export const DEFAULT_REQUEST_LIMIT = 160;
+export const MAX_REQUEST_LIMIT = 1000;
 const RESPONSE_FIELDS = ['model', 'input', 'instructions', 'tools', 'tool_choice', 'parallel_tool_calls', 'stream', 'reasoning', 'text'];
 
 const localTool = tool => ['function', 'custom'].includes(tool?.type);
@@ -34,7 +37,9 @@ async function requestBody(req) {
   }
 }
 
-export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch }) {
+export async function startInferenceRelay({ apiKey, model, requestLimit = DEFAULT_REQUEST_LIMIT, fetchUpstream = fetch }) {
+  if (!Number.isInteger(requestLimit) || requestLimit < 1 || requestLimit > MAX_REQUEST_LIMIT)
+    throw new Error(`The inference request limit must be a whole number from 1 to ${MAX_REQUEST_LIMIT}`);
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('A CLIProxyAPI client key is required for the implementation relay');
   if (typeof model !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(model)) throw new Error('A valid CLIProxyAPI model is required');
 
@@ -42,6 +47,7 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
   const socket = join(dir, 'inference.sock');
   let upstreamStatus = null;
   let requests = 0;
+  let limitReached = false;
   // The worker's idle check reads these: a long inference call is activity even while the worker prints nothing.
   let inFlight = 0;
   let lastActivityAt = 0;
@@ -62,7 +68,10 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
       if (input.some(item => item?.type === 'item_reference')) return errorResponse(res, 400, 'Stored input references are unavailable');
       if ((body.tools !== undefined && !localTools(body.tools)) || input.some(item => item?.type === 'additional_tools' && !localTools(item.tools)))
         return errorResponse(res, 400, 'Only local function and custom tools are available');
-      if (requests >= REQUEST_LIMIT) return errorResponse(res, 429, 'Inference request limit reached for this run');
+      if (requests >= requestLimit) {
+        limitReached = true;
+        return errorResponse(res, 429, 'Inference request limit reached for this run');
+      }
       requests++;
       const payload = { store: false };
       for (const field of RESPONSE_FIELDS) if (Object.hasOwn(body, field)) payload[field] = body[field];
@@ -102,6 +111,11 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
     socket,
     get upstreamStatus() {
       return upstreamStatus;
+    },
+    requestLimit,
+    // Set once a request has been refused for the limit, so the runner can say why Codex stopped.
+    get limitReached() {
+      return limitReached;
     },
     get inFlight() {
       return inFlight;
