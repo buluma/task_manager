@@ -1,5 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
 /* A stand-in for /api/state with the server's revision rule, and a fresh copy of sync.js per test
    (it keeps its revision in module state). */
@@ -118,8 +119,51 @@ test('a server that keeps moving gets a few merge attempts, then sync stops as b
 
 function memoryStorage() {
   const values = new Map();
-  return { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  return {
+    get length() {
+      return values.size;
+    },
+    key: i => [...values.keys()][i] ?? null,
+    getItem: k => values.get(k) ?? null,
+    setItem: (k, v) => values.set(k, v),
+    removeItem: k => values.delete(k),
+  };
 }
+
+test('offline edits from two tabs survive a reload and are saved together', async () => {
+  globalThis.localStorage = memoryStorage();
+  const originalFetch = globalThis.fetch;
+  const titles = state => state.data.tasks.map(t => t.title);
+  try {
+    server = { rev: 1, state: ws() };
+    const a = await fresh();
+    const b = await fresh();
+    const first = await a.initialize(null);
+    const second = await b.initialize(null);
+    globalThis.fetch = async () => {
+      throw new Error('offline');
+    };
+    first.data.tasks[0].title = 'from tab A';
+    second.data.tasks[1].title = 'from tab B';
+    a.stage(first);
+    b.stage(second);
+
+    const reloaded = await fresh();
+    assert.deepEqual(titles(await reloaded.initialize(null)), ['from tab A', 'from tab B']);
+    globalThis.fetch = originalFetch;
+    await reloaded.push();
+    assert.deepEqual(titles(server.state), ['from tab A', 'from tab B']);
+    assert.equal(reloaded.hasPending(), false);
+    assert.deepEqual(
+      Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)),
+      [reloaded.SYNC_KEY],
+    );
+    assert.equal(JSON.parse(localStorage.getItem(reloaded.SYNC_KEY)).pending, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.localStorage;
+  }
+});
 
 test('a rejected save stays cached across reloads and does not retry', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -139,7 +183,9 @@ test('a rejected save stays cached across reloads and does not retry', async t =
   assert.equal(fetchState.mock.calls[0].arguments[0], '/api/state');
   assert.equal(fetchState.mock.calls[0].arguments[1].method, 'PUT');
   assert.equal(sync.hasPending(), true);
-  assert.deepEqual(JSON.parse(localStorage.getItem(sync.SYNC_KEY)).pending, mine);
+  const outboxKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(key => key.startsWith(sync.SYNC_KEY + '.pending.'));
+  assert.equal(outboxKeys.length, 1);
+  assert.deepEqual(JSON.parse(localStorage.getItem(outboxKeys[0])).pending, mine);
   const reloaded = await fresh();
   assert.deepEqual(await reloaded.initialize(null), mine);
   t.mock.timers.tick(5001);
@@ -179,6 +225,7 @@ for (const [name, fail] of [
     t.mock.timers.tick(4999);
     assert.equal(fetchState.mock.callCount(), 1);
     t.mock.timers.tick(1);
+    await setImmediate();
     assert.equal(fetchState.mock.callCount(), 2);
     assert.deepEqual(JSON.parse(fetchState.mock.calls[1].arguments[1].body).state, mine);
   });
@@ -254,6 +301,42 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
+
+test('saving a snapshot leaves a newer version staged by another tab intact', async () => {
+  globalThis.localStorage = memoryStorage();
+  const originalFetch = globalThis.fetch;
+  const started = deferred();
+  const response = deferred();
+  try {
+    server = { rev: 1, state: ws() };
+    const a = await fresh();
+    const b = await fresh();
+    await a.initialize(null);
+    const mine = await b.initialize(null);
+    mine.data.tasks[0].title = 'first edit';
+    b.stage(mine);
+    globalThis.fetch = async (url, options) => {
+      started.resolve();
+      await response.promise;
+      return originalFetch(url, options);
+    };
+
+    const saving = a.push();
+    await started.promise;
+    mine.data.tasks[1].title = 'later edit';
+    b.stage(mine);
+    response.resolve();
+    await saving;
+    assert.deepEqual(
+      server.state.data.tasks.map(t => t.title),
+      ['first edit', 'later edit'],
+    );
+    assert.equal(localStorage.length, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.localStorage;
+  }
+});
 
 test('an edit during a remote state read is preserved and still merges against the original baseline', async () => {
   const sync = await fresh();

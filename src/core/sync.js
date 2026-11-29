@@ -1,6 +1,6 @@
 /* Optional personal-server sync. The durable outbox survives offline starts and reloads. */
 import { mergeState } from './merge.js';
-import { read, write } from './persist.js';
+import { read, readPrefix, remove, replace, write } from './persist.js';
 
 const URL_STATE = '/api/state';
 const RETRY_MS = 5000;
@@ -9,47 +9,114 @@ const MAX_MERGES = 3;
 /* The whole state runs to megabytes, so reading or saving it over a slow tailnet link takes far longer than the revision check. */
 const STATE_TIMEOUT_MS = 30000;
 export const SYNC_KEY = 'gr8r.sync.v1';
+const OUTBOX = SYNC_KEY + '.pending.';
+const tabId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+let sequence = 0;
 
 let rev = 0;
 let busy = false;
-let pending = null;
 let base = null;
+let displayedBase = null;
+let own = null;
+let durableKey = null;
+let writing = null;
+let legacy = null;
+let restored = false;
 let available = false;
 let halted = false;
 let retry = null;
 let edits = 0;
 let polling = false;
 
-// store.js also caches the displayed state; unavailable storage leaves this session in memory.
 function remember() {
-  write(SYNC_KEY, { rev, base, pending });
+  return write(SYNC_KEY, { rev, base, pending: null });
+}
+
+async function readPending() {
+  if (legacy && !(await read(SYNC_KEY))?.pending) legacy = null;
+  // A stage can arrive while IndexedDB is reading. Include the newest local write, even if storage is blocked.
+  let entries, current;
+  do {
+    current = own;
+    await writing;
+    entries = await readPrefix(OUTBOX);
+  } while (current !== own);
+  if (current && !current.durable) {
+    entries.delete(durableKey);
+    entries.set(current.key, current);
+  } else if (current && !entries.has(current.key)) {
+    own = null; // Another tab already sent it.
+  }
+  const snapshots = [...entries].filter(([, entry]) => entry?.pending).sort(([a], [b]) => (a < b ? -1 : 1));
+  if (legacy) snapshots.unshift([SYNC_KEY, legacy]);
+  return snapshots;
+}
+
+function fold(snapshots, baseline) {
+  let state = baseline;
+  const conflicts = [];
+  for (const [, entry] of snapshots) {
+    if (state === null) state = entry.pending;
+    else {
+      const merged = mergeState(entry.base ?? undefined, entry.pending, state);
+      state = merged.state;
+      conflicts.push(...merged.conflicts);
+    }
+  }
+  return { state, conflicts };
 }
 
 /* Restore the outbox before reading the server, so a reload cannot replace unsent work. */
 export async function initialize(local) {
-  // An older installation, blocked storage or corrupt metadata reads as nothing, and can still use its workspace cache.
   const saved = await read(SYNC_KEY);
   if (Number.isInteger(saved?.rev) && saved.rev >= 0) {
     rev = saved.rev;
-    base = saved.base;
-    pending = saved.pending;
+    base = saved.base ?? null;
+    if (saved.pending) legacy = saved;
   }
-  if (pending) return structuredClone(pending);
-  // Without a reachable server or a workspace cache (storage can be blocked or cleared), the baseline is the newest copy this tab has;
-  // falling through to an empty workspace would show nothing, and a save from it could replace the workspace.
-  return (await pull()) || local || (base ? structuredClone(base) : null);
+  const snapshots = await readPending();
+  for (const [, entry] of snapshots) {
+    if (entry.rev > rev) {
+      rev = entry.rev;
+      base = entry.serverBase;
+    }
+  }
+  if (snapshots.length) {
+    restored = true;
+    displayedBase = fold(snapshots, base).state;
+    return structuredClone(displayedBase);
+  }
+  // Without a reachable server or workspace cache, use the last synced baseline.
+  const remote = await pull();
+  displayedBase = base;
+  return remote || local || (base ? structuredClone(base) : null);
 }
 
-export const hasPending = () => !!pending;
+export const hasPending = () => !!own || restored;
 export const needsSeed = () => available && base === null;
 export const syncing = () => available && !halted;
 
-/* Stage before the network debounce, so closing the tab does not lose the last edit: the outbox is copied at once and
-   written to IndexedDB as soon as it commits (localStorage, where that is all there is, writes it at once). */
+function stageSnapshot(pending, baseline) {
+  const key = OUTBOX + Date.now() + '.' + tabId + '.' + String(++sequence).padStart(12, '0');
+  const snapshot = { key, rev, serverBase: base, base: baseline, pending };
+  const entry = { ...snapshot, durable: false };
+  own = entry;
+  const save = async () => {
+    entry.durable = await replace(key, snapshot, durableKey);
+    if (entry.durable) durableKey = key;
+  };
+  // Start the first write immediately. Serialize subsequent replacements while IndexedDB commits.
+  const queued = writing ? writing.then(save) : save();
+  writing = queued;
+  queued.then(() => {
+    if (writing === queued) writing = null;
+  });
+}
+
+/* Stage before the network debounce so closing the tab preserves the last edit. */
 export function stage(state) {
   edits++;
-  pending = structuredClone(state);
-  remember();
+  stageSnapshot(structuredClone(state), displayedBase);
 }
 
 async function latest() {
@@ -65,7 +132,7 @@ export async function pull(isCurrent = () => true) {
     if (!isCurrent()) return null;
     available = true;
     rev = j.rev;
-    base = structuredClone(j.state);
+    base = displayedBase = structuredClone(j.state);
     remember();
     return j.state;
   } catch {
@@ -78,14 +145,11 @@ export async function pull(isCurrent = () => true) {
 export function watchRemote(apply, idle) {
   setInterval(async () => {
     if (halted || busy || polling || document.hidden || !idle()) return;
-    if (pending) {
-      await push();
-      return;
-    }
     const generation = edits;
-    const isCurrent = () => !halted && !busy && !pending && edits === generation && !document.hidden && idle();
+    const isCurrent = () => !halted && !busy && !hasPending() && edits === generation && !document.hidden && idle();
     polling = true;
     try {
+      if ((await push()) || !isCurrent()) return;
       const r = await fetch('/api/rev', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
       if (!r.ok || (await r.json()).rev === rev || !isCurrent()) return;
       const state = await pull(isCurrent);
@@ -98,18 +162,31 @@ export function watchRemote(apply, idle) {
   }, POLL_MS);
 }
 
-/* Other writers lose no unrelated fields: a stale revision is merged against the durable baseline. */
+/* Other writers lose no unrelated fields: each snapshot is merged against its own baseline. */
 export async function push(state) {
   if (state !== undefined) stage(state);
   if (halted || busy) return;
   clearTimeout(retry);
   busy = true;
-  let sent = null;
+  let attempted = false;
   let merges = 0;
+  let merged = false;
+  const savedKeys = new Set();
   try {
-    while (pending) {
-      sent = pending;
-      pending = null;
+    for (;;) {
+      const snapshots = (await readPending()).filter(([key]) => !savedKeys.has(key));
+      if (!snapshots.length) {
+        restored = false;
+        if (merged) {
+          displayedBase = base;
+          window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(base), conflicts: [] } }));
+        }
+        return attempted;
+      }
+      attempted = true;
+      const sentOwn = snapshots.find(([key]) => key === own?.key)?.[1];
+      const result = fold(snapshots, base);
+      const sent = result.state;
       const r = await fetch(URL_STATE, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
@@ -117,41 +194,55 @@ export async function push(state) {
         signal: AbortSignal.timeout(STATE_TIMEOUT_MS),
       });
       if (r.status === 409) {
-        const now = merges++ < MAX_MERGES ? await latest() : null;
-        if (!now) {
+        if (merges++ >= MAX_MERGES) {
           halted = true;
-          pending ??= sent;
-          remember();
           window.dispatchEvent(new Event('gr8r:conflict'));
-          break;
+          return true;
         }
-        const { state, conflicts } = mergeState(base ?? undefined, pending ?? sent, now.state);
+        const now = await latest();
         rev = now.rev;
         base = now.state;
-        pending = state;
-        remember();
-        window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(state), conflicts } }));
-      } else if (r.status >= 400 && r.status < 500) {
+        available = true;
+        merged = true;
+        continue;
+      }
+      if (r.status >= 400 && r.status < 500) {
         halted = true;
-        pending ??= sent;
-        remember();
         const body = await r.json().catch(() => null);
         const error = body?.error || r.statusText || `HTTP ${r.status}`;
         window.dispatchEvent(new CustomEvent('gr8r:rejected', { detail: { status: r.status, error } }));
-        break;
-      } else if (r.ok) {
-        rev = (await r.json()).rev;
-        base = sent;
-        available = true;
-        remember();
-      } else throw new Error(`sync failed: ${r.status}`);
+        return true;
+      }
+      if (!r.ok) throw new Error(`sync failed: ${r.status}`);
+
+      rev = (await r.json()).rev;
+      base = sent;
+      available = true;
+      merged ||= snapshots.some(([key]) => key !== sentOwn?.key);
+      let shown = sent;
+      if (own?.key === sentOwn?.key) own = null;
+      else if (own) {
+        // A newer edit can undo a field in the just-saved snapshot. Keep those edits when adopting the result.
+        shown = mergeState(sentOwn?.pending ?? own.base ?? undefined, sent, own.pending).state;
+        stageSnapshot(shown, sent);
+        merged = true;
+      }
+      displayedBase = sent;
+      if (merged) {
+        window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(shown), conflicts: result.conflicts } }));
+        merged = false;
+      }
+      const keys = snapshots.map(([key]) => key);
+      for (const key of keys) savedKeys.add(key);
+      if (savedKeys.has(SYNC_KEY)) legacy = null;
+      await remember();
+      await remove(keys.filter(key => key !== SYNC_KEY));
     }
   } catch {
     available = false;
-    pending ??= sent;
-    remember();
-    retry = setTimeout(() => pending && push(), RETRY_MS);
+    retry = setTimeout(() => push(), RETRY_MS);
     retry?.unref?.();
+    return attempted;
   } finally {
     busy = false;
   }
