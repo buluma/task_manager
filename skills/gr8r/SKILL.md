@@ -133,7 +133,7 @@ Errors come back as `{ "error": "..." }` with a 400, 404, 409 or 401 status. A 4
 
 The optional agent runner uses the `gr8r-runner.timer` systemd user timer and a separate checkout at `~/.local/share/gr8r-runner`. The service reads `~/.gr8r/runner/runner.env` (mode 600) and logs to the user journal (`journalctl --user -u gr8r-runner.service`). Keep its fine-grained publishing token scoped to the pilot repository and separate from the server's `GR8R_GITHUB_TOKEN`.
 
-- Start one tick with `systemctl --user start gr8r-runner.service`, or enable the five-minute schedule with `systemctl --user enable --now gr8r-runner.timer` once the pilot is configured.
+- Start one tick with `systemctl --user start gr8r-runner.service`, or enable the one-minute schedule with `systemctl --user enable --now gr8r-runner.timer` once the pilot is configured.
 - Stop scheduling with `systemctl --user disable --now gr8r-runner.timer`. For rollback, let the active tick finish or stop it and its workers with `systemctl --user stop gr8r-runner.service gr8r-runner.slice`, deploy the previous verified runner revision and units, then reload systemd. Keep the claim store and logs. See [docs/runner.md](../../docs/runner.md) for setup and verification.
 
 ## Working on the project itself

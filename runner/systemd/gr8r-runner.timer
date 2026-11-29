@@ -1,8 +1,8 @@
 [Unit]
-Description=Run a Gr8r agent tick every five minutes
+Description=Run a Gr8r agent tick every minute
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*:*
 AccuracySec=1s
 
 [Install]
