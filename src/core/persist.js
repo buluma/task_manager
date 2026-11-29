@@ -87,3 +87,65 @@ export async function read(key) {
   }
   return old;
 }
+
+/* Replace a snapshot under a fresh key so a concurrent save can only delete the version it read. */
+export async function replace(key, value, previous) {
+  const opened = open();
+  const handle = db || (opened && (await opened.catch(() => null)));
+  try {
+    if (!handle) {
+      localStorage.setItem(key, JSON.stringify(value));
+      if (previous) localStorage.removeItem(previous);
+    } else {
+      const tx = handle.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      store.put(value, key);
+      if (previous) store.delete(previous);
+      await committed(tx);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readPrefix(prefix) {
+  const handle = await open()?.catch(() => null);
+  if (handle) {
+    try {
+      const store = handle.transaction(STORE).objectStore(STORE);
+      const range = IDBKeyRange.bound(prefix, prefix + '\uffff');
+      const [keys, values] = await Promise.all([done(store.getAllKeys(range)), done(store.getAll(range))]);
+      return new Map(keys.map((key, i) => [key, values[i]]));
+    } catch {
+      return new Map();
+    }
+  }
+  const entries = new Map();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(prefix)) entries.set(key, legacyRead(key));
+    }
+  } catch {
+    /* storage blocked */
+  }
+  return entries;
+}
+
+export async function remove(keys) {
+  if (!keys.length) return;
+  const handle = await open()?.catch(() => null);
+  try {
+    if (!handle) {
+      for (const key of keys) localStorage.removeItem(key);
+    } else {
+      const tx = handle.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      for (const key of keys) store.delete(key);
+      await committed(tx);
+    }
+  } catch {
+    /* The entries can be merged again on the next save. */
+  }
+}

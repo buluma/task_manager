@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 
 /* store.js runs in the browser: stub just enough for it to load offline, with an empty workspace. */
 Object.defineProperty(globalThis, 'document', { value: { querySelectorAll: () => [] }, configurable: true });
-Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {} }, configurable: true });
+Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {}, removeItem() {} }, configurable: true });
 globalThis.fetch = () => Promise.reject(new Error('offline'));
+const { SYNC_KEY } = await import('./sync.js');
+const staged = writes => [...writes].find(([key]) => key.startsWith(SYNC_KEY + '.pending.'))?.[1].pending;
 const { S, allTasks, canSee, save, adoptState, DEVICE_PREFS, DEFAULT_PREFS } = await import('./store.js');
 
 test('canSee: a missing project is not visible instead of throwing', () => {
@@ -28,12 +30,11 @@ test('allTasks skips a task whose project is gone', () => {
 test('save caches and stages the edit before the debounce timer runs', async () => {
   const writes = new Map();
   localStorage.setItem = (key, value) => writes.set(key, JSON.parse(value));
-  const { SYNC_KEY } = await import('./sync.js');
   try {
     save();
     clearTimeout((await import('./store.js'))._saveT);
     assert.deepEqual(writes.get('gr8r.v2').data, S.data);
-    assert.deepEqual(writes.get(SYNC_KEY).pending.data, S.data);
+    assert.deepEqual(staged(writes).data, S.data);
   } finally {
     localStorage.setItem = () => {};
   }
@@ -55,8 +56,7 @@ test('save drops history past its retention window before caching and staging', 
     ];
     save();
     clearTimeout((await import('./store.js'))._saveT);
-    const { SYNC_KEY } = await import('./sync.js');
-    for (const saved of [writes.get('gr8r.v2'), writes.get(SYNC_KEY).pending]) {
+    for (const saved of [writes.get('gr8r.v2'), staged(writes)]) {
       assert.deepEqual(
         saved.data.activity.map(a => a.id),
         ['a-new'],
@@ -109,8 +109,7 @@ test('remote adoption updates all shared settings and views while keeping device
     S.data.ws.name = 'a later local edit';
     save();
     clearTimeout((await import('./store.js'))._saveT);
-    const { SYNC_KEY } = await import('./sync.js');
-    const pending = writes.get(SYNC_KEY).pending;
+    const pending = staged(writes);
     assert.equal(pending.prefs.weekStart, 0);
     for (const key of DEVICE_PREFS) assert.equal(Object.hasOwn(pending.prefs, key), false);
     assert.equal(writes.get('gr8r.v2').prefs.theme, 'light');
