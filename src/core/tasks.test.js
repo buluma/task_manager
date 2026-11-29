@@ -143,6 +143,53 @@ test('completing a repeating task with a due date schedules a fresh copy, unless
   assert.equal(changeTask(e, e.tasks[0], { status: 'done' }, ctx).next, undefined);
 });
 
+const recurrenceState = (recur = 'Weekly') => {
+  const d = state();
+  Object.assign(d.tasks[0], {
+    due: '2026-11-01',
+    recur,
+    labels: ['old'],
+    subtasks: [{ id: 's1', title: 'old sub', done: true }],
+  });
+  return d;
+};
+const recurrenceCtx = { ...ctx, now: Date.UTC(2026, 10, 1, 12) };
+const recurrenceEdit = {
+  due: '2026-11-10',
+  labels: ['new'],
+  recur: 'Monthly',
+  subtasks: [{ id: 's2', title: 'new sub', done: false }],
+};
+
+for (const [order, patch] of [
+  ['status first', { status: 'done', ...recurrenceEdit }],
+  ['status last', { ...recurrenceEdit, status: 'done' }],
+]) {
+  test(`editing and completing a repeating task uses the final fields with ${order}`, () => {
+    const d = recurrenceState();
+    const { next } = changeTask(d, d.tasks[0], patch, recurrenceCtx);
+    assert.deepEqual(
+      { due: next.due, recur: next.recur, labels: next.labels, subtasks: next.subtasks.map(s => s.title) },
+      { due: '2026-12-10', recur: 'Monthly', labels: ['new'], subtasks: ['new sub'] },
+    );
+    assert.equal(d.tasks.length, 2);
+  });
+}
+
+test('turning repeat off while completing creates no successor', () => {
+  const d = recurrenceState();
+  const { next } = changeTask(d, d.tasks[0], { status: 'done', recur: null }, recurrenceCtx);
+  assert.equal(next, undefined);
+  assert.equal(d.tasks.length, 1);
+});
+
+test('turning repeat on while completing creates a successor', () => {
+  const d = recurrenceState(null);
+  const { next } = changeTask(d, d.tasks[0], { status: 'done', recur: 'Weekly' }, recurrenceCtx);
+  assert.equal(next?.due, '2026-11-08');
+  assert.equal(d.tasks.length, 2);
+});
+
 test('moving to another project re-keys the task from that project; archived goes through archive and restore', () => {
   const d = state();
   changeTask(d, d.tasks[0], { project: 'p2' }, ctx);

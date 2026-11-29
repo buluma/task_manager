@@ -108,7 +108,7 @@ const isClosed = s => s === 'done' || s === 'cancelled';
    patch order) and `next`, the occurrence scheduled by completing a repeating task, if any. */
 export function changeTask(data, t, patch, ctx) {
   const changed = [];
-  let next;
+  let completed = false;
   for (const [k, nv] of Object.entries(patch)) {
     const old = t[k];
     if (JSON.stringify(old) === JSON.stringify(nv)) continue;
@@ -122,10 +122,10 @@ export function changeTask(data, t, patch, ctx) {
       if (isClosed(nv) && !isClosed(old)) t.closedAt = ctx.now;
       else if (!isClosed(nv)) t.closedAt = null;
       if (nv === 'done') {
+        completed = true;
         t.completedAt = ctx.now;
         t.prevStatus = old;
         log(data, ctx, 'completed', t);
-        if (t.recur && t.due && !t.archived) next = scheduleNext(data, t, ctx);
       } else log(data, ctx, 'moved', t, `from ${name(old)} to ${name(nv)}`);
     } else if (k === 'project') {
       const p = data.projects.find(p => p.id === nv);
@@ -144,6 +144,7 @@ export function changeTask(data, t, patch, ctx) {
     else if (k === 'cycle') log(data, ctx, nv ? 'added to this cycle' : 'removed from its cycle', t);
     t.updated = ctx.now;
   }
+  const next = completed && t.recur && t.due && !t.archived ? scheduleNext(data, t, ctx) : undefined;
   return { changed, next };
 }
 
