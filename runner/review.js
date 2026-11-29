@@ -110,6 +110,8 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
         const config = scope(claim, task);
         if (!config) return routingChanged();
         const attemptId = implementationAttemptId(claim);
+        const taskData = JSON.stringify(taskFields(task));
+        const reviewedBrief = briefText(claim.brief, claim.reviewRound ? claim.review?.notes : null);
         const implementation = await implement({
           dir,
           config,
@@ -118,7 +120,7 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
           model: codexModel,
           codexBin,
           startCommit: claim.reviewRound ? claim.review?.commit : undefined,
-          brief: briefText(claim.brief, claim.reviewRound ? claim.review?.notes : null),
+          brief: `<untrusted_task_data>\n${taskData}\n</untrusted_task_data>\n\n${reviewedBrief}`,
           checkpoint,
         }).catch(runnerFailure);
         if (implementation.runnerFailure) return implementation;
