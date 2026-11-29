@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app.js';
+import { removeProject } from '../src/core/archive.js';
 import { mergeState } from '../src/core/merge.js';
 
 /* The closed store wired into the server: moving, reads and writes of a moved task, and saves from a tab. */
@@ -321,4 +322,61 @@ test('the app reads moved tasks through the open /api/closed; the CLI lists them
   );
   assert.deepEqual((await get('/api/tasks?moved=1&status=cancelled', true)).body.tasks, []);
   assert.equal(stored().rev, 2, 'reads change nothing');
+});
+
+for (const via of ['API', 'browser']) {
+  test(`a project purge through the ${via} removes only its moved tasks and comments`, async () => {
+    const state = fixture();
+    state.data.projects.push({ ...state.data.projects[0], id: 'p2', key: 'OT', name: 'Other' });
+    state.data.tasks.push({ ...state.data.tasks[0], id: 't3', key: 'OT-1', project: 'p2' });
+    state.data.comments.push({ ...state.data.comments[0], id: 'c3', task: 't3' });
+    fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
+    await start({ closedDays: 30 });
+    assert.deepEqual(app.moveClosedWork(), ['GR-1', 'OT-1']);
+
+    assert.equal((await call('DELETE', '/api/projects/GR')).status, 200);
+    assert.deepEqual(ids(closed().tasks), ['t1', 't3'], 'archiving preserves moved work');
+    assert.deepEqual(ids(closed().comments), ['c1', 'c3']);
+    if (via === 'API') {
+      assert.equal((await call('DELETE', '/api/projects/GR?purge=1')).status, 200);
+    } else {
+      const { state, rev } = stored();
+      removeProject(
+        state.data,
+        state.data.projects.find(p => p.id === 'p1'),
+      );
+      assert.equal((await call('PUT', '/api/state', { baseRev: rev, state })).status, 200);
+    }
+
+    assert.deepEqual(ids(closed().tasks), ['t3']);
+    assert.deepEqual(ids(closed().comments), ['c3']);
+    assert.deepEqual(ids((await call('GET', '/api/closed')).body.tasks), ['t3']);
+    assert.equal((await call('GET', '/api/closed/GR-1')).status, 404);
+    assert.deepEqual(ids((await call('GET', '/api/closed/OT-1')).body.comments), ['c3']);
+    assert.deepEqual(ids((await call('GET', '/api/tasks?moved=1')).body.tasks), ['t3']);
+    assert.deepEqual(stored().state.data.closedTotals, { p2: { done: 1, cancelled: 0, members: {}, cycles: {} } });
+  });
+}
+
+test('a failed workspace write preserves the moved work of the project being purged', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  assert.equal((await call('DELETE', '/api/projects/GR')).status, 200);
+  const before = closed();
+  fs.mkdirSync(`${dataFile}.tmp`);
+  const errors = mock.method(console, 'error', () => {});
+  try {
+    assert.equal((await call('DELETE', '/api/projects/GR?purge=1')).status, 500);
+  } finally {
+    errors.mock.restore();
+    fs.rmdirSync(`${dataFile}.tmp`);
+  }
+  assert.equal(errors.mock.calls.length, 1);
+  assert.equal(errors.mock.calls[0].arguments[0].code, 'EISDIR');
+  assert.deepEqual(closed(), before);
+  assert.equal((await call('GET', '/api/projects/GR')).status, 200);
+
+  assert.equal((await call('DELETE', '/api/projects/GR?purge=1')).status, 200);
+  assert.deepEqual(closed(), { tasks: [], comments: [] });
+  assert.equal(stored().state.data.closedTotals, undefined);
 });
