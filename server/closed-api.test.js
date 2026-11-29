@@ -123,13 +123,44 @@ test('reads of a moved task are answered from the store without changing anythin
   assert.equal((await call('GET', '/api/tasks/GR-404')).status, 404);
 });
 
+test('rejected writes to moved work leave both files and the revision unchanged', async () => {
+  const state = fixture();
+  state.data.tasks[1].cycle = '2026-11-16';
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const before = fs.readFileSync(dataFile, 'utf8');
+  const beforeClosed = fs.readFileSync(closedFile, 'utf8');
+  const task = '/api/tasks/GR-1';
+  for (const [method, url, body, status] of [
+    ['PATCH', task, { status: 'invalid' }, 400],
+    ['POST', task + '/comments', { text: '' }, 400],
+    ['PATCH', task + '/subtasks/missing', { title: 'Edit' }, 404],
+    ['POST', task + '/deps', { on: 'GR-404' }, 404],
+    ['DELETE', task + '/comments/missing', undefined, 404],
+    ['POST', task + '/unknown', {}, 404],
+    ['PUT', task, {}, 405],
+  ]) {
+    assert.equal((await call(method, url, body)).status, status, `${method} ${url}`);
+    assert.equal(fs.readFileSync(dataFile, 'utf8'), before);
+    assert.equal(fs.readFileSync(closedFile, 'utf8'), beforeClosed);
+  }
+
+  const invalidJson = await fetch(base + task, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{' });
+  assert.equal(invalidJson.status, 400);
+  assert.equal(fs.readFileSync(dataFile, 'utf8'), before);
+  assert.equal(fs.readFileSync(closedFile, 'utf8'), beforeClosed);
+});
+
 test('a write to a moved task brings it back with its comments first', async () => {
   await start({ closedDays: 30 });
   app.moveClosedWork();
   const r = await call('PATCH', '/api/tasks/GR-1', { status: 'todo' });
   assert.equal(r.status, 200);
   assert.equal(r.body.task.status, 'todo');
-  const d = stored().state.data;
+  const saved = stored();
+  assert.equal(saved.rev, 3);
+  const d = saved.state.data;
   assert.ok(d.tasks.some(t => t.id === 't1'));
   assert.deepEqual(ids(d.comments), ['c1']);
   assert.deepEqual(closed().tasks, []);
@@ -142,6 +173,7 @@ test('commenting on a moved task that stays closed brings it back; the next move
   await start({ closedDays: 30 });
   app.moveClosedWork();
   assert.equal((await call('POST', '/api/tasks/GR-1/comments', { text: 'a late note' })).status, 201);
+  assert.equal(stored().rev, 3);
   assert.ok(stored().state.data.tasks.some(t => t.id === 't1'));
   assert.deepEqual(app.moveClosedWork(), ['GR-1']);
   assert.deepEqual(
@@ -150,6 +182,25 @@ test('commenting on a moved task that stays closed brings it back; the next move
       .sort(),
     ['a late note', `done ![shot](/files/${IMG})`],
   );
+});
+
+test('relinking a PR on moved work restores it without duplicating the comment', async () => {
+  const url = 'https://github.com/example/project/pull/1';
+  const state = fixture();
+  state.data.comments[0].text = `PR: ${url}`;
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+
+  const first = await call('POST', '/api/tasks/GR-1/pr-link', { url });
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body, { comment: state.data.comments[0], created: false });
+  assert.equal(stored().rev, 3);
+  assert.deepEqual(stored().state.data.comments, state.data.comments);
+  assert.deepEqual(closed(), { tasks: [], comments: [] });
+
+  assert.deepEqual(await call('POST', '/api/tasks/GR-1/pr-link', { url }), first);
+  assert.equal(stored().rev, 3);
 });
 
 test('a save that still holds a moved task: closed stays in the store, reopened comes back', async () => {
