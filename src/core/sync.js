@@ -131,6 +131,14 @@ export async function push(state) {
         pending = state;
         remember();
         window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(state), conflicts } }));
+      } else if (r.status >= 400 && r.status < 500) {
+        halted = true;
+        pending ??= sent;
+        remember();
+        const body = await r.json().catch(() => null);
+        const error = body?.error || r.statusText || `HTTP ${r.status}`;
+        window.dispatchEvent(new CustomEvent('gr8r:rejected', { detail: { status: r.status, error } }));
+        break;
       } else if (r.ok) {
         rev = (await r.json()).rev;
         base = sent;

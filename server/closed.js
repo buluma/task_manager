@@ -5,6 +5,7 @@
    store. Nothing here touches files. app.js writes the two files in an order that can leave a task in both after a
    crash but never in neither, and everything here treats a task found in both as a stale store copy. */
 import { ApiError } from './tasks.js';
+import { validateCommentRecords } from './state.js';
 import { restoreRefs } from '../src/core/closed-work.js';
 
 const DAY = 864e5;
@@ -91,29 +92,27 @@ export function dropStored(store, ids) {
 /* A whole-state save (PUT /api/state) from a tab that may still hold tasks moved out since it loaded. A task in both
    the save and the store: if it is still closed, the save's version and any comment the tab added go to the store
    and it leaves the save; if the tab reopened it, it stays in the save with its stored comments, and its id is
-   returned for the caller to drop from the store once the state is written. Dependencies on stored tasks are
-   dropped either way. */
+   returned for the caller to drop from the store once the state is written. Comments on tasks already absent
+   from the save still go to the store. Dependencies on tasks that stay in the store are dropped. */
 export function reconcileSave(data, store) {
   const stored = new Set(store.tasks.map(t => t.id));
   const held = data.tasks.filter(t => stored.has(t.id));
-  const reopened = held.filter(t => !isClosed(t)).map(t => t.id);
+  const reopened = new Set(held.filter(t => !isClosed(t)).map(t => t.id));
   const closed = held.filter(isClosed);
-  if (closed.length) {
-    const gone = new Set(closed.map(t => t.id));
-    putInStore(
-      store,
-      closed,
-      (data.comments || []).filter(c => gone.has(c.task)),
-    );
+  const gone = new Set([...stored].filter(id => !reopened.has(id)));
+  const comments = gone.size ? (data.comments || []).filter(c => gone.has(c.task)) : [];
+  if (closed.length || comments.length) {
+    if (comments.length) validateCommentRecords(data.comments);
+    putInStore(store, closed, comments);
     takeOut(data, gone);
+  } else {
+    dropDeps(data, gone);
   }
-  if (reopened.length) {
-    const back = new Set(reopened);
+  if (reopened.size) {
     const have = new Set((data.comments || []).map(c => c.id));
-    (data.comments ??= []).push(...structuredClone(store.comments.filter(c => back.has(c.task) && !have.has(c.id))));
+    (data.comments ??= []).push(...structuredClone(store.comments.filter(c => reopened.has(c.task) && !have.has(c.id))));
   }
-  dropDeps(data, new Set([...stored].filter(id => !reopened.includes(id))));
-  return reopened;
+  return [...reopened];
 }
 
 /* Moved tasks for GET /api/closed: in a project (id or key) and matching `q` (title, key or description), newest

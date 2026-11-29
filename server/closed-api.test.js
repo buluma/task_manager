@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app.js';
+import { mergeState } from '../src/core/merge.js';
 
 /* The closed store wired into the server: moving, reads and writes of a moved task, and saves from a tab. */
 const NOW = new Date(2026, 10, 28, 12, 0, 0);
@@ -172,6 +173,68 @@ test('a save that still holds a moved task: closed stays in the store, reopened 
   assert.ok(d.tasks.some(t => t.id === 't1' && t.status === 'todo'));
   assert.deepEqual(ids(d.comments).sort(), ['c1', 'c2']);
   assert.deepEqual(closed().tasks, []);
+});
+
+for (const editTitle of [false, true]) {
+  test(editTitle ? 'a merged save keeps a moved task title edit and comment' : 'a merged save keeps a comment on a task removed by the move job', async () => {
+    await start({ closedDays: 30 });
+    const loaded = await call('GET', '/api/state');
+    assert.equal(loaded.status, 200);
+    assert.equal(loaded.body.rev, 1);
+    assert.deepEqual(app.moveClosedWork(), ['GR-1']);
+
+    const mine = structuredClone(loaded.body.state);
+    const comment = { id: 'c2', task: 't1', by: 'm1', at: ago(0), text: 'from the tab' };
+    const activity = { id: 'a1', task: 't1', project: 'p1', by: 'm1', at: ago(0), verb: 'commented on', extra: '' };
+    mine.data.comments.push(comment);
+    mine.data.activity.push(activity);
+    if (editTitle) mine.data.tasks.find(t => t.id === 't1').title = 'renamed in the tab';
+
+    const stale = await call('PUT', '/api/state', { baseRev: loaded.body.rev, state: mine });
+    assert.equal(stale.status, 409);
+    const current = await call('GET', '/api/state');
+    assert.equal(current.status, 200);
+    assert.equal(current.body.rev, 2);
+    const { state } = mergeState(loaded.body.state, mine, current.body.state);
+    assert.equal(
+      state.data.tasks.some(t => t.id === 't1'),
+      editTitle,
+    );
+
+    const saved = await call('PUT', '/api/state', { baseRev: current.body.rev, state });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.rev, 3);
+    assert.equal(closed().tasks.find(t => t.id === 't1').title, editTitle ? 'renamed in the tab' : 'old');
+    assert.deepEqual(
+      closed().comments.find(c => c.id === 'c2'),
+      comment,
+    );
+    assert.deepEqual(stored().state.data.comments, []);
+    assert.deepEqual(stored().state.data.activity, [activity]);
+
+    state.data.tasks.find(t => t.id === 't2').title = 'another edit from the tab';
+    const later = await call('PUT', '/api/state', { baseRev: saved.body.rev, state });
+    assert.equal(later.status, 200, JSON.stringify(later.body));
+    assert.equal(later.body.rev, 4);
+    assert.equal(stored().state.data.tasks.find(t => t.id === 't2').title, 'another edit from the tab');
+    assert.deepEqual(
+      closed().comments.filter(c => c.id === 'c2'),
+      [comment],
+    );
+  });
+}
+
+test('an unknown comment task still rejects the save without writing comments to closed storage', async () => {
+  await start({ closedDays: 30 });
+  app.moveClosedWork();
+  const before = closed();
+  const { rev, state } = stored();
+  state.data.comments.push({ id: 'c2', task: 't1', text: 'on a moved task' }, { id: 'c3', task: 'unknown', text: 'on an unknown task' });
+  const rejected = await call('PUT', '/api/state', { baseRev: rev, state });
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.error, 'comment.task: unknown task');
+  assert.equal(stored().rev, rev);
+  assert.deepEqual(closed(), before);
 });
 
 test('a save keeping a dependency on a moved task is accepted, without the dependency', async () => {

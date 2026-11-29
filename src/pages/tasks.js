@@ -6,11 +6,17 @@ import { listHtml } from '../components/task-list.js';
 import { boardHtml } from '../views/board.js';
 import { tableHtml } from '../views/table.js';
 
-export function pageTasks() {
+export function tasksView() {
   const key = 'tasks';
   const v = viewOf(key);
-  v.mode = v.mode || 'list';
+  const mode = (v.mode ||= 'list');
   const ts = applyView(allTasks(), v);
+  const groups = mode === 'board' || mode === 'table' ? null : groupTasks(ts, v.group);
+  return { key, mode, ts, groups };
+}
+
+export function pageTasks() {
+  const { key, mode, ts, groups } = tasksView();
   const right = `<div class="seg">${[
     ['list', 'List', 'list'],
     ['board', 'Board', 'square-kanban'],
@@ -18,16 +24,16 @@ export function pageTasks() {
   ]
     .map(
       ([k, n, i]) =>
-        `<button class="${v.mode === k ? 'on' : ''}" data-a="setViewMode" data-key="${key}" data-v="${k}">${ic(i, 13)}<span class="hide-m">${n}</span></button>`,
+        `<button class="${mode === k ? 'on' : ''}" data-a="setViewMode" data-key="${key}" data-v="${k}">${ic(i, 13)}<span class="hide-m">${n}</span></button>`,
     )
     .join('')}</div>`;
   let body;
-  if (v.mode === 'board') body = boardHtml(ts, key, {});
-  else if (v.mode === 'table') body = tableHtml(ts, key);
-  else body = `<div class="list-wrap">${listHtml(groupTasks(ts, v.group), key, { cols: ['status', 'assignee', 'priority', 'due', 'project'] })}</div>`;
+  if (mode === 'board') body = boardHtml(ts, key, {});
+  else if (mode === 'table') body = tableHtml(ts, key);
+  else body = `<div class="list-wrap">${listHtml(groups, key, { cols: ['status', 'assignee', 'priority', 'due', 'project'] })}</div>`;
   return `<div class="page flush">
     <div class="ph"><div><h1>Tasks</h1><p>Every task across ${visibleProjects().filter(canSee).length} projects.</p></div><div class="acts"><button class="btn btn-primary" data-a="newTask">${ic('plus', 14)}New task</button></div></div>
-    ${viewToolbar(key, { right, cols: v.mode === 'table', group: v.mode !== 'board' })}
+    ${viewToolbar(key, { right, cols: mode === 'table', group: mode !== 'board' })}
     ${body}
   </div>`;
 }
