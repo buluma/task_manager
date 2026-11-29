@@ -7,7 +7,7 @@ import { validModels } from './routing.js';
 
 const PHASES = ['claimed', 'briefed', 'implementing', 'reviewing', 'approved', 'published', 'done'];
 const nextPhase = phase => PHASES[PHASES.indexOf(phase) + 1];
-const final = claim => claim.phase === 'done' || claim.phase === 'failed';
+const final = claim => claim.phase === 'done' || claim.phase === 'failed' || claim.phase === 'handoff';
 export const activeClaim = claims => Object.entries(claims).find(([, claim]) => !final(claim));
 
 function validClaim(claim) {
@@ -218,6 +218,22 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     const recovered = await stage?.recover?.(claim, task);
     if (recovered) return complete(recovered);
     return fail(`Run ${claim.runId} was interrupted during ${phase}. Review its saved work before retrying.`);
+  }
+  if (!stage && claim.phase === 'approved') {
+    const { commit, worktree } = claim.implementation;
+    // Sending before saving lets the next tick retry a lost response with the same Inbox dedupe key.
+    await notify({
+      task: task.key,
+      type: 'needs',
+      text: 'Approved commit ready for manual publishing',
+      snippet:
+        `Publish approved commit ${commit} manually. See claims.json for the review verdict, notes and test results. The approved checkout is at ${worktree}.`.slice(
+          0,
+          500,
+        ),
+      dedupeKey: claim.runId,
+    });
+    return save({ phase: 'handoff', pending: null, pid: null, workerIdentity: null });
   }
   if (!stage) return claim;
   await save({ pending: phase });
