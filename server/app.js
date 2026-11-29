@@ -82,7 +82,17 @@ export function createApp({
   pulls,
   closedDays,
 }) {
-  let current = readStored(dataFile);
+  const primary = readStoredFile(dataFile);
+  let primaryKnownGood = primary !== null;
+  let current = primary ?? readStoredFile(`${dataFile}.bak`);
+  const saveState = next => {
+    const rotate = primaryKnownGood;
+    // Only trust the primary again once the write and directory sync have finished.
+    primaryKnownGood = false;
+    writeStored(dataFile, next, rotate);
+    primaryKnownGood = true;
+    current = next;
+  };
   const closedFile = path.join(path.dirname(dataFile), 'closed.json');
   let closed = emptyClosed();
   // An unreadable closed.json may hold the only copy of the tasks in it: keep it as it is and move nothing more.
@@ -258,8 +268,7 @@ export function createApp({
     backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: rev + 1, state };
-    writeStored(dataFile, next, readStoredFile);
-    current = next;
+    saveState(next);
     if (after !== store) saveClosed(after);
     return json(res, 200, { rev: current.rev, closedTotals: state.data.closedTotals ?? null });
   }
@@ -276,8 +285,7 @@ export function createApp({
     backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
     const next = { rev: current.rev + 1, state };
-    writeStored(dataFile, next, readStoredFile);
-    current = next;
+    saveState(next);
     return result;
   }
   /* A change the server makes on GitHub's account (the PR finder, the merge check, GitHub failures): it runs as the
@@ -850,11 +858,7 @@ function readStoredFile(file) {
   }
 }
 
-function readStored(file) {
-  return readStoredFile(file) ?? readStoredFile(`${file}.bak`);
-}
-
-function writeStored(file, value, canRotate = fs.existsSync) {
+function writeStored(file, value, rotate) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   // Sync the data before the rename and the directory after it, or a power cut can leave an empty state.json.
@@ -865,7 +869,7 @@ function writeStored(file, value, canRotate = fs.existsSync) {
   } finally {
     fs.closeSync(fd);
   }
-  if (canRotate(file)) fs.copyFileSync(file, `${file}.bak`);
+  if (rotate ?? fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
   fs.renameSync(tmp, file);
   const dir = fs.openSync(path.dirname(file), 'r');
   try {
