@@ -98,6 +98,7 @@ setInterval(refreshDay, 60e3);
 window.addEventListener('gr8r:conflict', () =>
   toast('Changed on another device. Reload to get the latest.', { kind: 'err', action: 'Reload', onAction: () => location.reload(), ms: 600000 }),
 );
+window.addEventListener('gr8r:rejected', ({ detail: { error } }) => toast(`Save rejected. ${error}`, { kind: 'err', ms: 600000 }));
 
 const idle = () => !S.ui.modals.length && !S.ui.composer && !S.ui.editCell && !S.ui.pop && !document.activeElement?.matches('input,textarea,[contenteditable]');
 
