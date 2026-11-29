@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { linuxWorkerIdentity, readClaims, runClaimTick, withClaimLock } from './claims.js';
 import { implementationAttemptId, runCodex, runLogPath, worktreePath } from './implementation.js';
+import { runnerStatus } from './status.js';
 
 const exec = promisify(execFile);
 const cli = new URL('./index.js', import.meta.url);
@@ -265,4 +266,32 @@ test('status leaves final claim and task state bytes and mtimes intact', async t
     }),
   );
   assert.match(await status(files), /Status: idle/);
+});
+
+test('status reports a manual publishing handoff and its full approved commit', async t => {
+  const { dir, claims } = await fixture(t);
+  const commit = 'a'.repeat(40);
+  await writeFile(
+    claims,
+    JSON.stringify({
+      t1: {
+        taskKey: 'GR-1',
+        runId: 'run-1',
+        phase: 'handoff',
+        pending: null,
+        startedAt: 1,
+        pid: null,
+        prepared: true,
+        worktree: null,
+        reviewRound: 0,
+        implementation: { commit },
+        review: { verdict: 'approve', commit },
+      },
+    }),
+  );
+  const output = await runnerStatus(dir, claims);
+  assert.match(output, /^Status: handoff/m);
+  assert.match(output, /^Task: GR-1/m);
+  assert.match(output, new RegExp(`^Commit: ${commit}$`, 'm'));
+  assert.doesNotMatch(output, /interrupted/);
 });
