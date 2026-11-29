@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { MAX_SNIPPET } from '../server/notifications.js';
@@ -8,7 +8,7 @@ import { markdownToHtml } from '../src/core/markdown.js';
 import { readClaims, runClaimTick } from './claims.js';
 import { DependencyInstallFailed, ImplementationStopped, PostInstallFailed } from './implementation.js';
 import { ReviewDiffTooLarge } from './review-evidence.js';
-import { createClaude, createReviewStages, postEscalationComment } from './review.js';
+import { createClaude, createReviewStages, postEscalationComment, UnusableClaudeReply } from './review.js';
 
 const task = { id: 'task-1', key: 'GR-1', project: 'p1', title: 'Fix greeting', desc: 'Verify the exact greeting' };
 const route = { projectId: 'p1', repo: 'owner/repo', config: { repo: 'owner/repo', clone: '/source', base: 'main', test: 'bun test' } };
@@ -103,7 +103,7 @@ async function runner(
       commentReview: (key, runId, notes) => postEscalationComment(commentApi, key, runId, notes, 'Claude'),
       notifyReview: notice => notices.push(notice),
     });
-  return { tick, calls, comments, notices, runnerNotices, logs, live };
+  return { tick, calls, comments, notices, runnerNotices, logs, live, dir };
 }
 
 const models = calls => ({
@@ -459,6 +459,91 @@ test('the last failure is retained and reported by Runner when retry attempts ru
   assert.equal(runnerNotices.length, 1);
   assert.equal(runnerNotices[0].text, 'Agent run needs recovery');
   assert.match(runnerNotices[0].snippet, /502/);
+});
+
+test('a Claude reply that is not one JSON object is an error to retry that carries the reply', async () => {
+  const claude = createClaude({
+    model: 'claude-fixture',
+    apiKey: 'fixture-key',
+    fetchUpstream: async () => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Here is my verdict: {"verdict":"approve"' }] }),
+  });
+  const error = await claude.review({}).catch(error => error);
+  assert.ok(error instanceof UnusableClaudeReply, error.message);
+  assert.equal(error.reply, 'Here is my verdict: {"verdict":"approve"');
+  await assert.rejects(claude.brief(task), UnusableClaudeReply);
+});
+
+test('the review prompt states the notes limit and the evidence names the runner host', async () => {
+  let system;
+  const claude = createClaude({
+    model: 'claude-fixture',
+    apiKey: 'fixture-key',
+    async fetchUpstream(_url, options) {
+      system = JSON.parse(options.body).system;
+      return Response.json({ content: [{ type: 'text', text: '{"verdict":"approve","notes":"ok"}' }] });
+    },
+  });
+  await claude.review({});
+  assert.match(system, /4000 characters/);
+  assert.match(system, /runnerHost/);
+});
+
+test('review evidence tells Claude which host ran the implementation and the test rerun', async t => {
+  const { tick, calls } = await runner(t, { verdicts: [{ verdict: 'approve', notes: 'Approved' }] });
+  for (let i = 0; i < 4; i++) await tick();
+  const [, evidence] = calls.find(([kind]) => kind === 'review');
+  assert.equal(evidence.runnerHost, hostname());
+});
+
+test('an unusable review reply is saved and retried, and Runner reports it once attempts run out', async t => {
+  const unusable = () => new UnusableClaudeReply('Claude replied without a single JSON object', 'prose, not JSON');
+  const { tick, dir, notices, runnerNotices } = await runner(t, {
+    verdicts: [unusable(), { verdict: 'approve', notes: 'x'.repeat(4001) }, { verdict: 'approve' }],
+    runnerFailure: true,
+  });
+  await tick();
+  await tick();
+  const first = await tick();
+  assert.equal(first.pending, 'reviewing');
+  assert.equal(first.retryState.attempts, 1);
+  const saved = first.retryState.error.match(/saved at (\S+\.txt)/)?.[1];
+  assert.ok(saved?.startsWith(join(dir, 'runs')), first.retryState.error);
+  assert.equal(await readFile(saved, 'utf8'), 'prose, not JSON');
+  assert.equal((await stat(saved)).mode & 0o777, 0o600);
+  const second = await tick();
+  assert.match(second.retryState.error, /notes/);
+  const oversized = second.retryState.error.match(/saved at (\S+\.txt)/)[1];
+  assert.notEqual(oversized, saved, 'each attempt keeps its own reply');
+  assert.equal(JSON.parse(await readFile(oversized, 'utf8')).notes.length, 4001);
+  const failed = await tick();
+  assert.equal(failed.phase, 'failed');
+  assert.deepEqual(notices, [], 'an unusable reply is not a question from Claude');
+  assert.equal(runnerNotices.length, 1);
+  assert.match(runnerNotices[0].snippet, /saved at/);
+});
+
+test('an unusable review reply followed by a usable one approves without another implementation', async t => {
+  const { tick, calls } = await runner(t, {
+    verdicts: [new UnusableClaudeReply('Claude replied without a single JSON object', 'prose'), { verdict: 'approve', notes: 'Approved' }],
+  });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal((await tick()).phase, 'approved');
+  assert.equal(calls.filter(([kind]) => kind === 'codex').length, 1);
+});
+
+test('an unusable brief reply is saved and retried instead of escalating', async t => {
+  let briefs = 0;
+  const reply = () => {
+    if (++briefs === 1) throw new UnusableClaudeReply('Claude replied without a single JSON object', 'not a brief');
+    return brief;
+  };
+  const { tick, dir } = await runner(t, { reply, verdicts: [{ verdict: 'approve', notes: 'Approved' }] });
+  const waiting = await tick();
+  assert.equal(waiting.pending, 'briefed');
+  const saved = waiting.retryState.error.match(/saved at (\S+\.txt)/)?.[1];
+  assert.ok(saved?.startsWith(join(dir, 'runs')), waiting.retryState.error);
+  assert.equal(await readFile(saved, 'utf8'), 'not a brief');
+  assert.equal((await tick()).phase, 'briefed');
 });
 
 test('an oversized diff escalates immediately with its measured size', async t => {
