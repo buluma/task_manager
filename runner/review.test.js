@@ -461,6 +461,7 @@ test('briefing checkpoints owner context and repository settings before contacti
   const received = [];
   const liveRoute = structuredClone(route);
   liveRoute.config.test = 'bun test greeting.test.js';
+  liveRoute.config.toolchain = { node: '/tools/node', bun: '/tools/bun', cache: '/tools/cache' };
   const { tick, calls } = await runner(t, {
     inputTask,
     liveRoute,
@@ -480,8 +481,6 @@ test('briefing checkpoints owner context and repository settings before contacti
   inputTask.subtasks[0].title = 'Changed';
   comments[0].text = 'Runner context: Changed';
   inputTask.desc = 'Changed';
-  liveRoute.config.base = 'other';
-  liveRoute.config.test = 'bun test different.test.js';
   assert.deepEqual((await tick()).context, first.context);
   assert.deepEqual(received, [first.context, first.context]);
   await tick();
@@ -490,8 +489,37 @@ test('briefing checkpoints owner context and repository settings before contacti
   const [, verification] = calls.find(([kind]) => kind === 'test');
   const [, review] = calls.find(([kind]) => kind === 'review');
   assert.equal(implementation.pinnedBase, base);
+  assert.deepEqual(first.context.repository.toolchain, liveRoute.config.toolchain);
+  assert.deepEqual(implementation.config.toolchain, first.context.repository.toolchain);
+  assert.deepEqual(verification.config.toolchain, first.context.repository.toolchain);
   assert.equal(verification.config.base, 'main');
   assert.equal(verification.config.test, 'bun test greeting.test.js');
   assert.deepEqual(JSON.parse(implementation.brief.match(/<untrusted_task_data>\n(.+)\n/)[1]), first.context);
   assert.deepEqual(review.task, first.context);
 });
+
+for (const [setting, value] of Object.entries({
+  base: 'release',
+  test: 'bun test other.test.js',
+  toolchain: { node: '/tools/node', bun: '/tools/bun', cache: '/tools/cache', postInstall: 'node other.js' },
+})) {
+  test(`changing the ${setting} after implementation escalates before review runs`, async t => {
+    const toolchain = { node: '/tools/node', bun: '/tools/bun', cache: '/tools/cache', postInstall: 'node setup.js' };
+    const { tick, calls, notices, live } = await runner(t, {
+      liveRoute: { ...route, config: { ...route.config, toolchain } },
+      verdicts: [{ verdict: 'approve', notes: 'Verified' }],
+    });
+    assert.equal((await tick()).phase, 'briefed');
+    assert.equal((await tick()).phase, 'implementing');
+    live.route.config = { ...live.route.config, [setting]: value };
+    const claim = await tick();
+    assert.equal(claim.phase, 'failed');
+    assert.match(claim.failure, /configuration changed/);
+    assert.deepEqual(claim.context.repository.toolchain, toolchain);
+    assert.deepEqual(
+      calls.map(([kind]) => kind),
+      ['codex'],
+    );
+    assert.equal(notices.length, 1);
+  });
+}

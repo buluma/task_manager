@@ -8,7 +8,7 @@ import {
   runImplementation,
   validateImplementation,
 } from './implementation.js';
-import { captureContext } from './context.js';
+import { captureContext, RUN_CONFIGURATION_CHANGED, scopedRepositoryConfig } from './context.js';
 import { collectReviewEvidence, ReviewDiffTooLarge } from './review-evidence.js';
 import { REVIEW_MODEL, ROUTES, selectModels } from './routing.js';
 
@@ -97,8 +97,7 @@ export function createReviewStages({
   const scope = (claim, task) => {
     const route = routeFor(task);
     if (route?.projectId !== claim.routing?.projectId || route?.repo !== claim.routing?.repo || !route) return;
-    const repository = claim.context?.repository;
-    return repository ? { ...route.config, base: repository.base, test: repository.test } : route.config;
+    return scopedRepositoryConfig(route.config, claim.context?.repository);
   };
   const escalation = notes => ({ escalate: notes.slice(0, 500) });
   // A runner-side problem the owner must fix, reported by Runner rather than as a question from Claude.
@@ -107,7 +106,7 @@ export function createReviewStages({
       return { runnerFailure: error.message.slice(0, 500) };
     throw error;
   };
-  const routingChanged = () => escalation('The project or repository changed during this run. Confirm routing before returning the task to Todo.');
+  const routingChanged = () => escalation(RUN_CONFIGURATION_CHANGED);
   const taskFields = task => ({
     key: task.key,
     title: task.title.slice(0, 500),
@@ -127,7 +126,8 @@ export function createReviewStages({
         const route = routeFor(task);
         if (!route) return routingChanged();
         const context = claim.context ?? (await captureContext(dir, task, route, workspace, inspectBase));
-        if (context.routing.projectId !== route.projectId || context.routing.repo !== route.repo) return routingChanged();
+        if (context.routing.projectId !== route.projectId || context.routing.repo !== route.repo || !scopedRepositoryConfig(route.config, context.repository))
+          return routingChanged();
         if (!claim.context) await checkpoint(context);
         const brief = await claude.brief(context);
         if (brief?.verdict === 'escalate' && nonempty(brief.notes)) return escalation(brief.notes);

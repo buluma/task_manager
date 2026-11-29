@@ -18,7 +18,7 @@ test('context prioritizes mentioned tracked paths, then entry points, and allows
   assert.deepEqual(context.repository.paths, ['src/example.js', 'src/with space.js', 'README.md', 'package.json', 'src/extra.js']);
   const empty = await captureContext('/runner', {}, route, {}, inspect([]));
   assert.deepEqual(empty.task, { key: '', title: '', description: '', subtasks: [], clarifications: [] });
-  assert.deepEqual(empty.repository, { base: 'main', baseCommit, test: route.config.test, paths: [] });
+  assert.deepEqual(empty.repository, { base: 'main', baseCommit, test: route.config.test, toolchain: null, paths: [] });
   assert.deepEqual(empty.omitted, []);
 });
 
