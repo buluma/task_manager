@@ -1,3 +1,4 @@
+import { descriptionToText } from '../src/core/description-text.js';
 import {
   DependencyInstallFailed,
   ImplementationStopped,
@@ -110,7 +111,7 @@ export function createReviewStages({
   const taskFields = task => ({
     key: task.key,
     title: task.title.slice(0, 500),
-    description: String(task.desc || '').slice(0, 32_000),
+    description: descriptionToText(task.desc).slice(0, 32_000),
   });
 
   const approve = (claim, task) => {
