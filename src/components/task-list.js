@@ -4,6 +4,7 @@
 import { ago, esc, fmtDate, relDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, ST } from '../core/constants.js';
+import { displayedSelection, listDisplay } from '../core/selection.js';
 import { D, S, commentsOf, currentCycle, isOver, mem, pColor, proj, task } from '../core/store.js';
 import { av, closedCls, dueHtml, empty, lbl, prIcon, prPill, stIcon, stPill } from '../ui/helpers.js';
 import { fxc } from '../shell/render.js';
@@ -101,6 +102,7 @@ export function listHtml(groups, key, opt = {}) {
       )
     );
   const v = S.views[key];
+  const display = listDisplay(groups, key, S.ui.collapsedGroups);
   return `<div class="tlist" role="table" aria-label="Tasks">
     <div class="thead" style="--cols:${tpl}" role="row">
       <div></div>
@@ -109,10 +111,8 @@ export function listHtml(groups, key, opt = {}) {
       ${cols.map(c => `<div data-a="sortBy" data-key="${key}" data-f="${c === 'labels' ? 'manual' : c}" style="cursor:pointer">${LCOLS[c][0]} ${v?.sort.f === c ? ic(v.sort.dir > 0 ? 'arrow-up' : 'arrow-down', 11) : ''}</div>`).join('')}
       <div style="text-align:center">Actions</div>
     </div>
-    ${groups
-      .map(g => {
-        const gk = key + ':' + g.key;
-        const coll = S.ui.collapsedGroups[gk] ?? (g.collapsed || false);
+    ${display.groups
+      .map(({ group: g, groupKey: gk, collapsed: coll, rows }) => {
         const comp = S.ui.composer && S.ui.composer.ctx === key && S.ui.composer.group === g.key;
         return `${
           groups.length > 1 || g.key !== 'all'
@@ -123,14 +123,14 @@ export function listHtml(groups, key, opt = {}) {
         </div>`
             : ''
         }
-        ${coll ? '' : g.tasks.map(t => taskRow(t, cols, tpl, { group: g.key, drag: opt.drag, complete: opt.complete, key })).join('')}
+        ${rows.map(t => taskRow(t, cols, tpl, { group: g.key, drag: opt.drag, complete: opt.complete, key })).join('')}
         ${coll || opt.noAdd ? '' : comp ? `<div class="addrow" style="background:var(--surface-2)">${ic('plus', 14)}<input class="inline-in" id="composer-in" data-key-enter="commitComposer" placeholder="Task name — press Enter to add, Esc to cancel" aria-label="New task name"></div>` : `<button class="addrow" data-a="startComposer" data-ctx="${key}" data-group="${g.key}" data-gb="${esc(JSON.stringify(g.set || {}))}">${ic('plus', 14)}Add task</button>`}`;
       })
       .join('')}
-  </div>${bulkBar(all)}`;
+  </div>${bulkBar(display.ids)}`;
 }
-export function bulkBar(ids) {
-  const n = ids.filter(id => S.ui.sel.has(id)).length;
+function bulkBar(ids) {
+  const n = displayedSelection(S.ui.sel, ids).length;
   if (!n) return '';
   return `<div class="bulkbar${S.ui.fx.bulk ? ' enter' : ''}" role="toolbar" aria-label="Bulk actions"><b style="font-weight:600">${n} selected</b><span class="sep"></span>
     <button class="btn btn-sm" data-a="pop" data-pop="bulk-status">${ic('circle-dot', 14)}Status</button>
