@@ -10,6 +10,7 @@ import { archiveProject, archiveTask, removeProject, removeTasks, restoreProject
 import { addComment, editComment, removeComment } from '../core/comments.js';
 import { imageHtml, imageMarkdown, imagesIn, insertImage, uploadImage } from '../core/uploads.js';
 import { descriptionForEdit, safeDescription } from '../core/description.js';
+import { setRunnerPaused } from '../core/runner.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, defaultDates, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
@@ -1706,6 +1707,28 @@ IN.prefSel = el => {
   render();
   toast('Preference saved', { ms: 1500 });
 };
+/* The workspace-wide runner pause (src/core/runner.js). Settings shows "Saving…" until the server accepts the save, and
+   if it refuses, puts back the last confirmed setting and says why. */
+A.runnerPause = el => {
+  const before = D().runner === undefined ? undefined : structuredClone(D().runner);
+  if (!setRunnerPaused(D(), el.dataset.v === 'pause', asMe())) return;
+  S.ui.runnerSave = { state: 'saving', before };
+  mutate(() => {});
+};
+// Wired to gr8r:saved and gr8r:rejected in main.js.
+export function runnerPauseSaved() {
+  if (S.ui.runnerSave?.state !== 'saving') return;
+  S.ui.runnerSave = null;
+  render();
+}
+export function runnerPauseRejected(error) {
+  if (S.ui.runnerSave?.state !== 'saving') return;
+  const { before } = S.ui.runnerSave;
+  if (before === undefined) delete D().runner;
+  else D().runner = before;
+  S.ui.runnerSave = { state: 'error', error };
+  render();
+}
 A.wsColor = el => {
   D().ws.c = el.dataset.v;
   save();

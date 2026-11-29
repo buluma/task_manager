@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from './app.js';
 import { app, fields, S, task, emptyWorkspace } from './app-harness.js';
-import { archiveTask, createTask, patchTask, purgeTask } from './tasks.js';
+import { actorOf, archiveTask, createTask, patchTask, purgeTask } from './tasks.js';
+import { setRunnerPaused } from '../src/core/runner.js';
 import { addComment, deleteComment, editComment } from './comments.js';
 import { archiveProject, createProject, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, patchSubtask, removeDep } from './relations.js';
@@ -212,6 +213,22 @@ test('patch parity: editing and completing a repeating task in the dialog and vi
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('runner pause parity: the Settings button and PATCH /api/runner record the same pause', () => {
+  for (const v of ['pause', 'resume']) {
+    const start = d => v === 'resume' && setRunnerPaused(d, true, { by: d.me, now: 1 });
+    const a = viaApp(() => {
+      start(S.data);
+      app.A.runnerPause({ dataset: { v } });
+    });
+    const s = viaServer(d => {
+      start(d);
+      setRunnerPaused(d, v === 'pause', { by: actorOf(d), now: NOW });
+    });
+    assert.deepEqual(s, a);
+    assert.equal(a.runner.paused, v === 'pause');
   }
 });
 

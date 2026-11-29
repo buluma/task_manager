@@ -321,6 +321,38 @@ test('one tick runs a claim through every stage, re-reading the workspace before
   assert.deepEqual(Object.keys(await readClaims(file)), ['t1']);
 });
 
+test('a pause stops the tick before it claims a task or starts the next stage, and resuming continues the saved claim', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  let paused = true;
+  let queued = 0;
+  const stages = quickStages(calls, {
+    // Pausing while implementation runs: the stage finishes and is saved, and the next one waits.
+    implementing: { start: async () => (calls.push('implement'), (paused = true), {}) },
+  });
+  const input = async () => (paused ? { paused: true } : { tasks: [task], queue: async () => (queued++, [task]), prepare: async () => {}, stages });
+
+  assert.equal(await runClaimStages(file, input), null);
+  assert.equal(queued, 0);
+  assert.deepEqual(await readClaims(file), {});
+
+  paused = false;
+  const stopped = await runClaimStages(file, input);
+  assert.equal(stopped.phase, 'implementing');
+  assert.equal(stopped.pending, null);
+  assert.deepEqual(calls, ['brief', 'implement']);
+
+  assert.equal((await runClaimStages(file, input)).phase, 'implementing');
+  assert.deepEqual(calls, ['brief', 'implement'], 'a paused tick starts nothing');
+
+  paused = false;
+  const resumed = await runClaimStages(file, async () => ({ ...(await input()), queue: async () => assert.fail('the saved claim continues') }));
+  assert.equal(resumed.phase, 'done');
+  assert.equal(resumed.runId, stopped.runId);
+  assert.deepEqual(calls, ['brief', 'implement', 'review', 'approve', 'publish', 'clean up']);
+  assert.equal(queued, 1);
+});
+
 test('a review that asks for changes goes straight back to implementation in the same tick', async t => {
   const file = await fixture(t);
   const calls = [];

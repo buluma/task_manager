@@ -5,11 +5,12 @@ import { normalizeState } from './state.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ApiError, archiveTask, changeCtx, createTask, findTask, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
+import { ApiError, actorOf, archiveTask, changeCtx, createTask, findTask, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
 import { archiveProject, createProjectNote, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } from './relations.js';
 import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
 import { listNotifications, prepareNotification, setRead } from './notifications.js';
+import { reportRunnerState, runnerStatus, setRunnerPaused } from '../src/core/runner.js';
 import { addAgent, findAgent, listAgents } from './agents.js';
 import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
@@ -441,6 +442,34 @@ export function createApp({
       if (method === 'GET') return json(res, 200, { agents: listAgents(needState().data) });
       const body = await readJson(req, 'agent');
       return json(res, 201, { agent: mutate(d => addAgent(d, body)) });
+    }
+    /* The workspace-wide runner pause (src/core/runner.js). `paused` is the owner's request (the CLI's runner
+       pause/resume); `state` is the runner reporting it has acted on it. A request that changes nothing saves nothing,
+       so the runner can report on every tick without bumping the revision. */
+    if (what === 'runner' && parts.length === 1) {
+      allow('GET', 'PATCH');
+      const view = data => ({ ...(data.runner ?? {}), status: runnerStatus(data) });
+      if (method === 'GET') return json(res, 200, { runner: view(needState().data) });
+      const body = await readJson(req, 'runner');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'runner must be an object');
+      const unknown = Object.keys(body).filter(k => k !== 'paused' && k !== 'state');
+      if (unknown.length) throw new ApiError(400, `unknown runner field: ${unknown.join(', ')}`);
+      if (!('paused' in body) && !('state' in body)) throw new ApiError(400, 'send paused or state');
+      const apply = (d, t) => {
+        let changed = false;
+        try {
+          if ('paused' in body) changed = setRunnerPaused(d, body.paused, { by: actorOf(d), now: t }) || changed;
+          if ('state' in body) changed = reportRunnerState(d, body.state, t) || changed;
+        } catch (e) {
+          throw new ApiError(400, e.message);
+        }
+        return changed;
+      };
+      // Try it on a copy first: only a change goes through mutate and gets a new revision.
+      const probe = { ...needState().data, runner: structuredClone(needState().data.runner) };
+      if (!apply(probe, now().getTime())) return json(res, 200, { runner: view(needState().data) });
+      mutate((d, p, today, t) => apply(d, t));
+      return json(res, 200, { runner: view(needState().data) });
     }
     if (what === 'notifications' && parts.length === 1) {
       allow('GET', 'POST');

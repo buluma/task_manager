@@ -242,6 +242,8 @@ export async function push(state) {
         window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(shown), conflicts: result.conflicts } }));
         merged = false;
       }
+      // For controls that show whether their change has reached the server (the runner pause in Settings).
+      window.dispatchEvent(new Event('gr8r:saved'));
       const keys = snapshots.map(([key]) => key);
       for (const key of keys) savedKeys.add(key);
       if (savedKeys.has(SYNC_KEY)) legacy = null;

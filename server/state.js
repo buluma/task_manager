@@ -2,6 +2,7 @@
 import { DEFAULT_PRIOS, PSTAT, ST } from '../src/core/constants.js';
 import { depCycle } from '../src/core/deps.js';
 import { documentUrl } from '../src/core/project-notes.js';
+import { RUNNER_STATES } from '../src/core/runner.js';
 import { repoName } from '../src/core/projects.js';
 
 export const STATE_VERSION = 1;
@@ -236,6 +237,19 @@ export function normalizeState(input, { allowDependencyCycles = false, previousT
       nonempty(l.name, 'label.name');
       nonempty(l.color, 'label.color');
     }
+  }
+  if (d.runner !== undefined) {
+    // The runner pause (src/core/runner.js): what the owner asked for and what the runner last reported.
+    obj(d.runner, 'data.runner');
+    const { paused, pausedAt, pausedBy, state: reported, reportedAt } = d.runner;
+    need(paused === undefined || typeof paused === 'boolean', 'data.runner.paused', 'expected true or false');
+    need(reported === undefined || RUNNER_STATES.includes(reported), 'data.runner.state', `expected one of: ${RUNNER_STATES.join(', ')}`);
+    for (const [key, value] of [
+      ['pausedAt', pausedAt],
+      ['reportedAt', reportedAt],
+    ])
+      need(value === undefined || Number.isSafeInteger(value), `data.runner.${key}`, 'expected a timestamp');
+    need(pausedBy === undefined || typeof pausedBy === 'string', 'data.runner.pausedBy', 'expected a member id');
   }
   return state;
 }

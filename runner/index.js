@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
+import { runnerPaused } from '../src/core/runner.js';
 import { loadRepoEnv } from '../server/env.js';
 import { runClaimStages, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
@@ -73,6 +74,12 @@ async function main() {
     const {
       state: { data },
     } = await api('/api/state');
+    // The workspace-wide pause (src/core/runner.js), checked before each stage. Report the state once it changes: paused
+    // here, at a stage boundary, and running on the first stage after a resume. A workspace never paused reports nothing.
+    const paused = runnerPaused(data);
+    const state = paused ? 'paused' : 'running';
+    if (data.runner?.state !== state && (paused || data.runner?.state)) await api('/api/runner', { state }, 'PATCH');
+    if (paused) return { paused: true };
     const runner = data.members.find(member => member.agent && member.name.toLowerCase() === 'runner');
     const codex = data.members.find(member => member.agent && member.name.toLowerCase() === 'codex');
     if (!runner || !codex) throw new Error('Register Runner and Codex as Gr8r agents before running pickup');
