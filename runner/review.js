@@ -97,6 +97,7 @@ export function createReviewStages({
   apiKey,
   codexModel,
   codexBin,
+  requestLimit,
   routes,
   log = console.log,
   workspace = {},
@@ -172,6 +173,7 @@ export function createReviewStages({
           apiKey,
           // Claims briefed before routing existed have no saved models.
           model: claim.models?.implementation ?? codexModel,
+          requestLimit,
           codexBin,
           pinnedBase: claim.reviewRound ? undefined : claim.context?.repository.baseCommit,
           importedCommit: claim.reviewRound ? claim.review?.commit : undefined,

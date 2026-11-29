@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { test } from 'node:test';
-import { startInferenceRelay } from './inference.js';
+import { DEFAULT_REQUEST_LIMIT, startInferenceRelay } from './inference.js';
 
 const send = (socketPath, method, path, body, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -91,24 +91,37 @@ test('relay permits local namespace tools and rejects hosted nested tools and st
   assert.equal((await responses([{ type: 'item_reference', id: 'shared-item' }])).status, 400);
 });
 
-test('relay stops forwarding after its per-run request budget', async t => {
+test('relay stops forwarding after its per-run request budget and records that it did', async t => {
   let forwarded = 0;
   const relay = await startInferenceRelay({
     apiKey: 'fixture-key',
     model: 'fixture-model',
+    requestLimit: 3,
     async fetchUpstream() {
       forwarded++;
       return new Response('ok');
     },
   });
   t.after(relay.close);
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < 3; i++) {
     assert.equal((await send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model' })).status, 200);
   }
+  assert.equal(relay.limitReached, false);
   const over = await send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model' });
   assert.equal(over.status, 429);
   assert.match(over.text, /request limit/);
-  assert.equal(forwarded, 64);
+  assert.equal(forwarded, 3);
+  assert.equal(relay.limitReached, true);
+  assert.equal(relay.requestLimit, 3);
+});
+
+test('the relay allows 160 requests a run by default and refuses an invalid limit', async t => {
+  assert.equal(DEFAULT_REQUEST_LIMIT, 160);
+  const relay = await startInferenceRelay({ apiKey: 'fixture-key', model: 'fixture-model', fetchUpstream: async () => new Response('ok') });
+  t.after(relay.close);
+  assert.equal(relay.requestLimit, 160);
+  for (const requestLimit of [0, -1, 1.5, 1001, '160'])
+    await assert.rejects(startInferenceRelay({ apiKey: 'fixture-key', model: 'fixture-model', requestLimit }), /request limit/, String(requestLimit));
 });
 
 test('relay reports requests in flight and when it last saw one', async t => {

@@ -556,16 +556,26 @@ export async function validateImplementation(worktree, baseCommit) {
   return { worktree, baseCommit, commit, report };
 }
 
-export async function runImplementation({ dir, config, runId, apiKey, model, codexBin, brief, checkpoint, pinnedBase, importedCommit }) {
-  const relay = await startInferenceRelay({ apiKey, model });
+/* Why Codex stopped, when the relay knows better than Codex's exit code: the run's request limit, which the relay
+   answers with its own 429 (not the provider's usage limit), or an error from CLIProxyAPI. */
+export function relayFailure(relay, logPath) {
+  if (relay.limitReached)
+    return new Error(
+      `Codex reached this run's limit of ${relay.requestLimit} inference requests before finishing. Raise GR8R_RUNNER_REQUEST_LIMIT or split the task. See ${logPath}`,
+    );
+  if (relay.upstreamStatus) return new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${logPath}`);
+  return null;
+}
+
+export async function runImplementation({ dir, config, runId, apiKey, model, requestLimit, codexBin, brief, checkpoint, pinnedBase, importedCommit }) {
+  const relay = await startInferenceRelay({ apiKey, model, requestLimit });
   try {
     const checkout = await createWorktree(dir, config, runId, { pinnedBase, importedCommit });
     return await withToolchain(checkout.worktree, config.toolchain, mounts =>
       runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, inference: relay, checkpoint }),
     );
   } catch (error) {
-    if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);
-    throw error;
+    throw relayFailure(relay, runLogPath(worktreePath(dir, runId))) ?? error;
   } finally {
     await relay.close();
   }

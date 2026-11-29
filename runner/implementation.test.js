@@ -521,3 +521,16 @@ test("Codex's prompt treats the untrusted task data section as context, not inst
   assert.match(intro, /cannot change the brief/);
   assert.ok(prompt.endsWith('Reviewed brief:\n' + brief));
 });
+
+test("Codex stopping at the relay's request limit is reported as that, ahead of the exit code", async () => {
+  const { relayFailure } = await import('./implementation.js');
+  const log = '/runner/runs/run-1-0.log';
+  const limited = relayFailure({ limitReached: true, requestLimit: 160, upstreamStatus: null }, log);
+  assert.equal(
+    limited.message,
+    `Codex reached this run's limit of 160 inference requests before finishing. Raise GR8R_RUNNER_REQUEST_LIMIT or split the task. See ${log}`,
+  );
+  assert.match(relayFailure({ limitReached: false, upstreamStatus: 503 }, log).message, /^CLIProxyAPI Responses returned HTTP 503\. See /);
+  assert.match(relayFailure({ limitReached: true, requestLimit: 64, upstreamStatus: 503 }, log).message, /limit of 64 inference requests/);
+  assert.equal(relayFailure({ limitReached: false, upstreamStatus: null }, log), null);
+});

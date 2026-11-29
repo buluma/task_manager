@@ -5,6 +5,7 @@ import { runnerPaused } from '../src/core/runner.js';
 import { loadRepoEnv } from '../server/env.js';
 import { runClaimStages, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
+import { MAX_REQUEST_LIMIT } from './inference.js';
 import { createPublishRouter, publishRepos } from './publish.js';
 import { createClaude, createReviewStages, postEscalationComment } from './review.js';
 import { readRoutes } from './routing.js';
@@ -43,7 +44,12 @@ async function main() {
     GR8R_RUNNER_GITHUB_REPO: publishRepo,
     GR8R_RUNNER_GITHUB_TOKEN: publishToken,
     GR8R_RUNNER_APP_URL: appUrl,
+    GR8R_RUNNER_REQUEST_LIMIT: requestLimitText,
   } = process.env;
+  // Unset means the relay's default (runner/inference.js).
+  const requestLimit = requestLimitText?.trim() ? Number(requestLimitText) : undefined;
+  if (requestLimit !== undefined && !(Number.isInteger(requestLimit) && requestLimit >= 1 && requestLimit <= MAX_REQUEST_LIMIT))
+    throw new Error(`GR8R_RUNNER_REQUEST_LIMIT must be a whole number from 1 to ${MAX_REQUEST_LIMIT}`);
   const configured = [apiKey, claudeModel, codexModel, codexBin];
   if (configured.some(Boolean) && !configured.every(Boolean))
     throw new Error('Set the CLIProxyAPI key, Claude model, Codex model and native Codex path together');
@@ -100,6 +106,7 @@ async function main() {
           apiKey,
           codexModel,
           codexBin,
+          requestLimit,
           routes,
           workspace: data,
           routeFor: task => (['todo', 'progress'].includes(task.status) ? routeFor(task) : undefined),
