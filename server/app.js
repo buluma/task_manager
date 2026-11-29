@@ -755,6 +755,7 @@ export function createApp({
       const before = seen.repos[repo];
       const work = [];
       for (const pr of list) {
+        prStates.invalidateIfChanged?.(pr.ref, pr.state);
         const event = before ? prEvent(before[pr.ref], pr.state) : null;
         for (const project of projects) {
           for (const key of prKeysIn(pr, project.key)) {

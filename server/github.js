@@ -118,19 +118,21 @@ export function createPrStates({ token, fetch = globalThis.fetch, now = Date.now
   }
 
   function stateOf(ref) {
-    const hit = cache.get(ref);
+    const key = ref.toLowerCase();
+    const hit = cache.get(key);
     if (hit?.pending) return hit.pending;
     if (hit && hit.until > now()) return Promise.resolve(hit.state);
     const pending = lookup(ref).then(state => {
       const ttl = state === 'merged' || state === 'closed' ? DONE_TTL : state ? OPEN_TTL : MISS_TTL;
-      cache.set(ref, { state, until: now() + ttl });
+      // A finder tick may have invalidated this lookup while it was in flight.
+      if (cache.get(key)?.pending === pending) cache.set(key, { state, until: now() + ttl });
       return state;
     });
-    cache.set(ref, { pending });
+    cache.set(key, { pending });
     return pending;
   }
 
-  return async function states(refs) {
+  async function states(refs) {
     const out = {};
     for (let i = 0; i < refs.length; i += PARALLEL) {
       const batch = refs.slice(i, i + PARALLEL);
@@ -138,5 +140,13 @@ export function createPrStates({ token, fetch = globalThis.fetch, now = Date.now
       batch.forEach((ref, j) => (out[ref] = got[j]));
     }
     return out;
+  }
+
+  states.invalidateIfChanged = (ref, listedState) => {
+    const key = ref.toLowerCase();
+    const hit = cache.get(key);
+    if (hit && hit.state !== listedState) cache.delete(key);
   };
+
+  return states;
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from './app.js';
+import { createPrStates } from './github.js';
 import { normalizeState } from './state.js';
 
 let dir, server, base, dataFile;
@@ -558,6 +559,60 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
   } finally {
     await new Promise(r => app.close(r));
   }
+});
+
+test('a closed PR that reopens and merges moves its task to Done on the merge tick', async () => {
+  const prUrl = 'https://github.com/o/r/pull/1';
+  const ref = 'o/r#1';
+  const initial = workspace([{ id: 't1', key: 'AA-1', title: 'Task', status: 'review', project: 'p1' }]);
+  Object.assign(initial.data.projects[0], { key: 'AA', repo: 'o/r' });
+  initial.data.comments = [{ id: 'c1', task: 't1', at: 1, text: `PR: ${prUrl}` }];
+  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state: initial }));
+
+  let clock = Date.UTC(2026, 10, 20, 9);
+  let pr = { state: 'open', merged_at: null };
+  let singleCalls = 0;
+  const githubFetch = async url => {
+    const single = url.endsWith('/pulls/1');
+    if (single) singleCalls++;
+    const pull = { number: 1, html_url: prUrl, title: 'AA-1 Task', ...pr };
+    return { ok: true, status: 200, json: async () => (single ? pull : [pull]) };
+  };
+  const prStates = createPrStates({ fetch: githubFetch, now: () => clock });
+  await stopServer();
+  server = createApp({ dataFile, distDir: path.join(dir, 'dist'), githubFetch, prStates, now: () => new Date(clock) });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  const icon = async () => (await (await fetch(`${base}/api/prs?ref=${encodeURIComponent(ref)}`)).json()).prs[ref];
+  const tick = async () => {
+    await server.syncProjectPrs();
+    await server.closeMergedReviews();
+  };
+
+  await tick();
+  clock += 10 * 60e3;
+  pr = { state: 'closed', merged_at: null };
+  await tick();
+  assert.equal(await icon(), 'closed');
+
+  clock += 10 * 60e3;
+  pr = { state: 'open', merged_at: null };
+  await tick();
+  const reopenedIcon = await icon();
+
+  clock += 10 * 60e3;
+  pr = { state: 'closed', merged_at: new Date(clock).toISOString() };
+  await tick();
+  const persisted = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  assert.equal(persisted.state.data.tasks[0].status, 'done');
+  assert.equal(reopenedIcon, 'open');
+  assert.equal(await icon(), 'merged');
+
+  const callsAtMerge = singleCalls;
+  clock += 24 * 3600e3 - 1;
+  assert.equal(await icon(), 'merged');
+  assert.equal(singleCalls, callsAtMerge);
 });
 
 test('GitHub failing is logged at once, raised in the Inbox once it has lasted 15 minutes, and its end is logged', async t => {
