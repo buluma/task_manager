@@ -67,6 +67,64 @@ test('PUT with a stale baseRev is 409 and leaves data untouched', async () => {
   assert.deepEqual((await (await fetch(`${base}/api/state`)).json()).state, state);
 });
 
+for (const repair of ['REST', 'PUT']) {
+  test(`a stored dependency cycle permits unrelated writes and repair through ${repair}`, async () => {
+    const legacy = workspace(['A', 'B', 'C'].map((id, i) => ({ id, key: `GR-${i + 1}`, title: id, status: 'todo', project: 'p1' })));
+    legacy.data.tasks[0].deps = ['B'];
+    legacy.data.tasks[1].deps = ['A'];
+    fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+    fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state: legacy }));
+    await new Promise(r => server.close(r));
+    server = createApp({ dataFile, distDir: path.join(dir, 'dist'), token: 'test' });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+    const headers = { authorization: 'Bearer test', 'content-type': 'application/json' };
+    const get = async () => (await fetch(`${base}/api/state`)).json();
+
+    const text = 'Dependency cycle: GR-1 → GR-2 → GR-1';
+    const notice = await fetch(`${base}/api/notifications`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ type: 'needs', task: 'GR-1', text }),
+    });
+    assert.equal(notice.status, 201);
+    const edited = await get();
+    assert.equal(edited.state.data.notifs[0].text, text);
+    edited.state.data.tasks[2].title = 'Edited C';
+    assert.equal((await put({ baseRev: edited.rev, state: edited.state })).status, 200);
+
+    const saved = await get();
+    assert.equal(saved.state.data.tasks[2].title, 'Edited C');
+    assert.deepEqual(
+      saved.state.data.tasks.map(t => t.deps),
+      [['B'], ['A'], []],
+    );
+    const newCycle = structuredClone(saved);
+    newCycle.state.data.tasks[0].deps.push('C');
+    newCycle.state.data.tasks[2].deps.push('B');
+    const rejected = await put({ baseRev: saved.rev, state: newCycle.state });
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /task\.deps: dependency cycle/);
+    assert.deepEqual(await get(), saved);
+
+    if (repair === 'REST') {
+      const removed = await fetch(`${base}/api/tasks/GR-1/deps/GR-2`, { method: 'DELETE', headers });
+      assert.equal(removed.status, 200);
+    } else {
+      saved.state.data.tasks[0].deps = [];
+      assert.equal((await put({ baseRev: saved.rev, state: saved.state })).status, 200);
+    }
+    const repaired = await get();
+    assert.deepEqual(
+      repaired.state.data.tasks.map(t => t.deps),
+      [[], ['A'], []],
+    );
+    assert.doesNotThrow(() => normalizeState(repaired.state));
+    repaired.state.data.tasks[0].deps = ['B'];
+    assert.equal((await put({ baseRev: repaired.rev, state: repaired.state })).status, 400);
+  });
+}
+
 test('state survives a restart and the previous revision is kept as a backup', async () => {
   await put({ baseRev: 0, state });
   await put({ baseRev: 1, state: workspace([]) });
@@ -76,6 +134,20 @@ test('state survives a restart and the previous revision is kept as a backup', a
   const body = await (await fetch(`http://127.0.0.1:${again.address().port}/api/state`)).json();
   await new Promise(r => again.close(r));
   assert.equal(body.rev, 2);
+});
+
+test('a primary holding a dependency cycle from an older save still rotates into the backup', async () => {
+  await stopServer();
+  const legacy = workspace(['A', 'B'].map((id, i) => ({ id, key: `GR-${i + 1}`, title: id, status: 'todo', project: 'p1' })));
+  legacy.data.tasks[0].deps = ['B'];
+  legacy.data.tasks[1].deps = ['A'];
+  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state: legacy }));
+  await startServer();
+  const loaded = await (await fetch(`${base}/api/state`)).json();
+  loaded.state.data.tasks[0].title = 'Edited A';
+  assert.equal((await put({ baseRev: loaded.rev, state: loaded.state })).status, 200);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${dataFile}.bak`, 'utf8')), { rev: 1, state: legacy });
 });
 
 async function recoverWorkspace() {

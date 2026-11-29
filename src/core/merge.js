@@ -4,6 +4,8 @@
    an id (tasks, comments, activity, ...) merge record by record, objects key by key. Where both sides
    changed the same value, theirs is kept and the path is reported. */
 
+import { depCycle } from './deps.js';
+
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = v => (v === undefined ? v : structuredClone(v));
 const byId = a => Array.isArray(a) && a.every(x => isObj(x) && 'id' in x) && new Set(a.map(x => x.id)).size === a.length;
@@ -131,11 +133,33 @@ function reconcileMembers(data, conflicts) {
   }
 }
 
+function reconcileDependencies(data, theirs, conflicts) {
+  if (!Array.isArray(data?.tasks)) return;
+  const saved = new Map((theirs?.tasks || []).map(t => [t.id, new Set(t.deps || [])]));
+  const accepted = new Map(data.tasks.map(t => [t.id, { deps: [] }]));
+  // Add saved edges first so any local edge that completes a cycle is the one dropped.
+  for (const savedFirst of [true, false]) {
+    for (const task of data.tasks) {
+      for (const id of task.deps || []) {
+        if ((saved.get(task.id)?.has(id) ?? false) !== savedFirst) continue;
+        if (depCycle(data, task, id, accepted)) conflicts.push(['data', 'tasks', task.id, 'deps', id]);
+        else accepted.get(task.id).deps.push(id);
+      }
+    }
+  }
+  for (const task of data.tasks) {
+    if (!task.deps) continue;
+    const kept = new Set(accepted.get(task.id).deps);
+    task.deps = task.deps.filter(id => kept.has(id));
+  }
+}
+
 export function mergeState(base, mine, theirs) {
   const mergeConflicts = [];
   const state = merge3(base, mine, theirs, [], mergeConflicts);
   const conflicts = rekey(state?.data, base?.data, mine?.data, theirs?.data, mergeConflicts);
   reconcileMembers(state?.data, conflicts);
+  reconcileDependencies(state?.data, theirs?.data, conflicts);
   return { state, conflicts };
 }
 

@@ -3,9 +3,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { queueTasks } from './eligibility.js';
+import { createReviewStages } from './review.js';
 import { readClaims, runClaimStages, runClaimTick, withClaimLock, writeClaims } from './claims.js';
 
 async function fixture(t) {
@@ -242,11 +243,10 @@ test('a stage that is not configured ends the tick instead of looping', async t 
   const file = await fixture(t);
   const calls = [];
   const stages = quickStages(calls);
-  delete stages.published;
-  delete stages.done;
+  delete stages.reviewing;
   const claim = await runClaimStages(file, async () => ({ tasks: [task], queue: async () => [task], prepare: async () => {}, stages }));
-  assert.equal(claim.phase, 'approved');
-  assert.deepEqual(calls, ['brief', 'implement', 'review', 'approve']);
+  assert.equal(claim.phase, 'implementing');
+  assert.deepEqual(calls, ['brief', 'implement']);
 });
 
 test('a tick stops starting stages once its time budget is spent', async t => {
@@ -266,4 +266,79 @@ test('a tick stops starting stages once its time budget is spent', async t => {
 test('with nothing to pick up, a chained tick returns at once', async t => {
   const file = await fixture(t);
   assert.equal(await runClaimStages(file, async () => ({ tasks: [], queue: async () => [], prepare: async () => {} })), null);
+});
+
+test('review-only approval hands off the commit and releases the slot on the next tick', { skip: flockMissing }, async t => {
+  const file = await fixture(t);
+  const first = { ...task, status: 'progress', title: 'A' };
+  const second = { id: 't2', key: 'GR-2', status: 'todo', title: 'B' };
+  const route = { projectId: 'p1', repo: 'buluma/task_manager', config: {} };
+  const commit = 'a'.repeat(40);
+  const worktree = join(dirname(file), 'worktrees', 'run-1-0');
+  const review = { verdict: 'approve', notes: 'LGTM' };
+  const tests = { passed: true, output: 'ok' };
+  await writeClaims(file, {
+    t1: {
+      runId: 'run-1',
+      phase: 'implementing',
+      pending: null,
+      pid: null,
+      worktree,
+      startedAt: 1,
+      prepared: true,
+      reviewRound: 0,
+      routing: { projectId: route.projectId, repo: route.repo },
+      originalBase: 'b'.repeat(40),
+      implementation: { commit, worktree, report: 'report' },
+    },
+  });
+
+  const stages = createReviewStages({
+    dir: dirname(file),
+    routeFor: () => route,
+    claude: { review: async () => review },
+    collect: async () => ({ commit, tests, diff: 'diff' }),
+  });
+  assert.equal(stages.published, undefined);
+
+  const notices = [];
+  let queued = 0;
+  const tick = (tickStages = stages) =>
+    withClaimLock(file, () =>
+      runClaimStages(file, async () => ({
+        tasks: [first, second],
+        queue: async () => {
+          queued++;
+          return [second];
+        },
+        prepare: async () => {},
+        stages: tickStages,
+        notify: async notice => notices.push(notice),
+        notifyReview: () => assert.fail('handoff must come from Runner'),
+      })),
+    );
+
+  assert.equal((await tick()).phase, 'handoff');
+  assert.equal(queued, 0);
+  const { t1: handedOff } = await readClaims(file);
+  assert.equal(handedOff.implementation.commit, commit);
+  assert.deepEqual(handedOff.review, { ...review, commit, tests });
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].type, 'needs');
+  assert.equal(notices[0].task, first.key);
+  assert.equal(notices[0].dedupeKey, handedOff.runId);
+  assert.ok(notices[0].snippet.includes(commit));
+  assert.ok(notices[0].snippet.includes('claims.json'));
+  assert.ok(notices[0].snippet.includes(worktree));
+
+  assert.equal((await tick({})).taskKey, second.key);
+  first.status = 'done';
+  await tick({});
+  first.status = 'cancelled';
+  await tick({});
+  assert.equal(queued, 1);
+  assert.equal(notices.length, 1);
+  const claims = await readClaims(file);
+  assert.deepEqual(claims.t1, handedOff);
+  assert.equal(claims.t2.taskKey, second.key);
 });

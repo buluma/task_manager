@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { sameLabel } from '../src/core/constants.js';
+import { depCycle } from '../src/core/deps.js';
 import { scaleOf } from '../src/core/priorities.js';
 import { repoName } from '../src/core/projects.js';
 import { ROUTING_MODES } from './routing.js';
@@ -59,16 +60,44 @@ function blocker(task, projects, config) {
 
 const ready = task => !task.archived && task.status === 'todo' && (task.labels || []).some(label => sameLabel(label, READY_LABEL));
 
+const closed = task => task.status === 'done' || task.status === 'cancelled';
+
 export async function queueTasks(data, config, notify) {
   const projects = new Map(data.projects.map(project => [project.id, project]));
   const tasks = new Map(data.tasks.map(task => [task.id, task]));
+  const openTasks = new Map([...tasks].filter(([, task]) => !closed(task)));
+  const reportedCycles = new Set();
   const queue = [];
   for (const task of data.tasks) {
     if (!ready(task)) continue;
     const dependencies = (task.deps || []).map(id => tasks.get(id));
     const missing = dependencies.some(dependency => !dependency);
-    const open = missing ? [] : dependencies.filter(dependency => !['done', 'cancelled'].includes(dependency.status));
+    const open = missing ? [] : dependencies.filter(dependency => !closed(dependency));
     if (open.length) {
+      let cycle;
+      for (const dependency of open) {
+        cycle = depCycle(data, task, dependency.id, openTasks);
+        if (cycle) break;
+      }
+      if (cycle) {
+        // Rotate the path to start at the same ready task regardless of which member encountered it.
+        const anchor = cycle.filter(id => ready(tasks.get(id))).sort()[0];
+        const start = cycle.indexOf(anchor);
+        const path = [...cycle.slice(start), ...cycle.slice(0, start)];
+        const signature = JSON.stringify(path);
+        if (!reportedCycles.has(signature)) {
+          reportedCycles.add(signature);
+          const names = [...path, anchor].map(id => tasks.get(id).key).join(' → ');
+          await notify({
+            task: tasks.get(anchor).key,
+            type: 'needs',
+            text: 'Agent pickup is blocked by a dependency cycle',
+            snippet: `Remove a dependency to unblock pickup. Cycle: ${names}`.slice(0, 500),
+            dedupeKey: 'runner-dependency-cycle',
+          });
+        }
+        continue;
+      }
       // A dependency the runner will take itself needs no one. Anything else, such as a PR left in Review, stalls this task
       // until someone acts, so say which dependencies and update the item whenever one of them moves.
       const waitingOn = open.filter(dependency => dependency.archived || !ready(dependency));

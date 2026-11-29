@@ -3,13 +3,13 @@ import { workspaceOf } from './workspaces.js';
 
 /* Whether `t` waiting for task `onId` would close a cycle: the chain of task ids from `onId` along its dependencies
    back to `t` (`[onId, ..., t.id]`), or null. Cycles already in the data are walked once and do not loop. */
-export function depCycle(data, t, onId) {
+export function depCycle(data, t, onId, tasksById) {
   const seen = new Set();
   const walk = id => {
     if (id === t.id) return [id];
     if (seen.has(id)) return null;
     seen.add(id);
-    for (const next of data.tasks.find(x => x.id === id)?.deps || []) {
+    for (const next of (tasksById ? tasksById.get(id) : data.tasks.find(x => x.id === id))?.deps || []) {
       const rest = walk(next);
       if (rest) return [id, ...rest];
     }
