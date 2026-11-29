@@ -17,6 +17,7 @@ function eq(a, b) {
   const ka = Object.keys(a);
   return ka.length === Object.keys(b).length && ka.every(k => Object.hasOwn(b, k) && eq(a[k], b[k]));
 }
+export { eq as equalStateValue };
 
 function merge3(base, mine, theirs, path, conflicts) {
   if (eq(mine, theirs) || eq(mine, base)) return clone(theirs);
