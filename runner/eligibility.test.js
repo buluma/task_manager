@@ -19,6 +19,14 @@ test('config must be private and contain complete project entries', async t => {
   assert.deepEqual(await readConfig(file), config);
   await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, toolchain: { node: 'relative', bun: '/bin/bun', cache: '/cache' } } }));
   await assert.rejects(readConfig(file), /Invalid runner toolchain/);
+  const toolchain = { node: '/bin/node', bun: '/bin/bun', cache: '/cache' };
+  const withPostInstall = { OPS: { ...config.OPS, toolchain: { ...toolchain, postInstall: 'node scripts/postinstall.js' } } };
+  await writeFile(file, JSON.stringify(withPostInstall));
+  assert.deepEqual(await readConfig(file), withPostInstall);
+  for (const postInstall of ['', '   ', 3, 'x'.repeat(1001)]) {
+    await writeFile(file, JSON.stringify({ OPS: { ...config.OPS, toolchain: { ...toolchain, postInstall } } }));
+    await assert.rejects(readConfig(file), /postInstall/);
+  }
   await writeFile(file, JSON.stringify(config));
   await chmod(file, 0o640);
   await assert.rejects(readConfig(file), /group or world/);

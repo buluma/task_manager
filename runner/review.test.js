@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runClaimTick } from './claims.js';
-import { DependencyInstallFailed, ImplementationStopped } from './implementation.js';
+import { DependencyInstallFailed, ImplementationStopped, PostInstallFailed } from './implementation.js';
 import { ReviewDiffTooLarge } from './review-evidence.js';
 import { createClaude, createReviewStages } from './review.js';
 
@@ -224,3 +224,17 @@ for (const reason of ['idle', 'lingered', 'deadline']) {
     assert.equal(runnerNotices[0].snippet, message);
   });
 }
+
+test('a failed project post-install during implementation escalates once from Runner with the command', async t => {
+  const { tick, calls, notices, runnerNotices } = await runner(t, {
+    implementError: new PostInstallFailed('node scripts/postinstall.js'),
+    runnerFailure: true,
+  });
+  await tick();
+  const failed = await tick();
+  assert.equal(failed.phase, 'failed');
+  assert.equal(calls.filter(([kind]) => kind === 'codex').length, 1);
+  assert.deepEqual(notices, []);
+  assert.equal(runnerNotices.length, 1);
+  assert.match(runnerNotices[0].snippet, /post-install command `node scripts\/postinstall.js` failed/);
+});
