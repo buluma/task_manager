@@ -50,6 +50,8 @@ New tasks default to the current week's cycle; pass `cycle: null` to leave it un
 | `DELETE /api/files/unreferenced`                                     | deletes the images `GET` would list and returns them the same way; needs the token                                                                                                                                                                                                                                                                            |
 | `GET/PUT /api/state`                                                 | the whole workspace, guarded by a revision number (`baseRev`)                                                                                                                                                                                                                                                                                                 |
 
+A successful `PUT /api/state` returns `{ rev, closedTotals }` with the server’s per-project counts for moved work. `closedTotals` is `null` when the saved workspace has no closed-work totals.
+
 The priority scale lives in the workspace state, so levels added through the API show up in the app's pickers, filters and grouping within a few seconds. Edit the scale in the app under Settings → Priorities, or through the API. The `urgent` level keeps its special icon and the other levels spread over one to three bars by rank.
 
 Task `desc` is plain text by default (HTML-escaped; blank lines start paragraphs). Send `descFormat: "markdown"` with it (`--markdown` in the CLI) to render headings, lists, bold, italic, code, links and quotes; input is always escaped first, so raw HTML never gets through.

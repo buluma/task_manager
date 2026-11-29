@@ -261,7 +261,7 @@ export function createApp({
     writeStored(dataFile, next);
     current = next;
     if (after !== store) saveClosed(after);
-    return json(res, 200, { rev: current.rev });
+    return json(res, 200, { rev: current.rev, closedTotals: state.data.closedTotals ?? null });
   }
 
   /* Runs one task change against a copy of the state; it only becomes current once it is on disk. `actor` is the

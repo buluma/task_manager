@@ -221,6 +221,7 @@ test('a save that still holds a moved task: closed stays in the store, reopened 
   reopen.data.comments = [];
   r = await call('PUT', '/api/state', { baseRev: 3, state: reopen });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.closedTotals, null);
   const d = stored().state.data;
   assert.ok(d.tasks.some(t => t.id === 't1' && t.status === 'todo'));
   assert.deepEqual(ids(d.comments).sort(), ['c1', 'c2']);
@@ -334,7 +335,9 @@ test('the state carries the counts of the moved tasks, kept right through moves,
 
   const save = stored().state;
   save.data.closedTotals = { p1: { done: 99, cancelled: 0, members: {}, cycles: {} } }; // a tab's stale or edited copy
-  assert.equal((await call('PUT', '/api/state', { baseRev: 2, state: save })).status, 200);
+  const saved = await call('PUT', '/api/state', { baseRev: 2, state: save });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.closedTotals, totals());
   assert.equal(totals().p1.done, 1, 'the server sets them, whatever a save sends');
 
   assert.equal((await call('PATCH', '/api/tasks/GR-1', { status: 'todo' })).status, 200);
