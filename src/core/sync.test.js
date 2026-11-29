@@ -1,5 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { setImmediate } from 'node:timers/promises';
 
 /* A stand-in for /api/state with the server's revision rule, and a fresh copy of sync.js per test
@@ -120,15 +121,121 @@ test('a server that keeps moving gets a few merge attempts, then sync stops as b
 function memoryStorage() {
   const values = new Map();
   return {
+    quota: Infinity,
     get length() {
       return values.size;
     },
     key: i => [...values.keys()][i] ?? null,
     getItem: k => values.get(k) ?? null,
-    setItem: (k, v) => values.set(k, v),
+    setItem(k, v) {
+      const next = new Map(values).set(k, v);
+      const bytes = [...next].reduce((total, [key, value]) => total + Buffer.byteLength(key) + Buffer.byteLength(value), 0);
+      if (bytes > this.quota) throw new DOMException('Storage quota exceeded', 'QuotaExceededError');
+      values.set(k, v);
+    },
     removeItem: k => values.delete(k),
   };
 }
+
+function quotaStorage(t) {
+  const indexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const originalWindow = globalThis.window;
+  const storage = memoryStorage();
+  delete globalThis.indexedDB;
+  globalThis.localStorage = storage;
+  t.after(() => {
+    if (indexedDB) Object.defineProperty(globalThis, 'indexedDB', indexedDB);
+    delete globalThis.localStorage;
+    globalThis.window = originalWindow;
+  });
+  return storage;
+}
+
+function undurableEvents(target) {
+  const seen = [];
+  target.addEventListener('gr8r:undurable', ({ detail }) => seen.push(detail));
+  return seen;
+}
+
+test('quota failures warn once and the current tab syncs its newest memory snapshot', async t => {
+  const storage = quotaStorage(t);
+  const target = (globalThis.window = new EventTarget());
+  const seen = undurableEvents(target);
+  server = { rev: 1, state: ws() };
+  writes = 0;
+  const sync = await fresh();
+  const mine = await sync.initialize(null);
+  mine.data.tasks[0].title = 'stored edit';
+  sync.stage(mine);
+  await setImmediate();
+  assert.deepEqual(seen, []);
+
+  storage.quota = 1;
+  mine.data.tasks[0].title = 'memory edit';
+  sync.stage(mine);
+  await setImmediate();
+  assert.deepEqual(seen, [true], 'the failed durable write raises the warning');
+  mine.data.tasks[0].title = 'newest memory edit';
+  sync.stage(mine);
+  await setImmediate();
+  assert.deepEqual(seen, [true]);
+  assert.equal(sync.hasPending(), true);
+  const storedKey = Array.from({ length: storage.length }, (_, i) => storage.key(i)).find(key => key.startsWith(sync.SYNC_KEY + '.pending.'));
+  assert.equal(JSON.parse(storage.getItem(storedKey)).pending.data.tasks[0].title, 'stored edit');
+
+  await sync.push();
+  assert.equal(server.state.data.tasks[0].title, 'newest memory edit');
+  assert.equal(writes, 1, 'the superseded stored snapshot is not sent again');
+  assert.equal(storage.getItem(storedKey), null);
+  assert.equal(sync.hasPending(), false);
+  assert.deepEqual(seen, [true, false]);
+});
+
+test('a tab that recovers from quota exhaustion shares its edits with the other tab', async t => {
+  const storage = quotaStorage(t);
+  const windowA = new EventTarget();
+  const windowB = new EventTarget();
+  globalThis.window = windowB;
+  const seenA = undurableEvents(windowA);
+  const seenB = undurableEvents(windowB);
+  server = { rev: 1, state: ws() };
+  writes = 0;
+  const a = await fresh();
+  const b = await fresh();
+  const first = await a.initialize(null);
+  const second = await b.initialize(null);
+  second.data.tasks[1].title = 'from tab B';
+  b.stage(second);
+  await setImmediate();
+
+  globalThis.window = windowA;
+  storage.quota = 1;
+  first.data.tasks[0].title = 'from tab A';
+  a.stage(first);
+  await setImmediate();
+  assert.deepEqual(seenA, [true]);
+  assert.deepEqual(seenB, []);
+
+  storage.quota = Infinity;
+  a.stage(first);
+  await setImmediate();
+  assert.deepEqual(seenA, [true, false], 'a successful local write clears the warning before sync');
+  assert.equal(a.hasPending(), true);
+  assert.equal(writes, 0);
+
+  globalThis.window = windowB;
+  await b.push();
+  globalThis.window = windowA;
+  await a.push();
+  assert.deepEqual(
+    server.state.data.tasks.map(task => task.title),
+    ['from tab A', 'from tab B'],
+  );
+  assert.equal(writes, 1);
+  assert.equal(a.hasPending(), false);
+  assert.equal(b.hasPending(), false);
+  assert.deepEqual(seenB, []);
+});
 
 test('offline edits from two tabs survive a reload and are saved together', async () => {
   globalThis.localStorage = memoryStorage();

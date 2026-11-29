@@ -11,7 +11,8 @@ export function toast(msg, opt = {}) {
   el.className = 'toast';
   el.setAttribute('role', 'status');
   const icon = opt.kind === 'err' ? ic('circle-alert', 15, 'bad') : opt.kind === 'info' ? ic('info', 15) : ic('circle-check', 15, 'ok');
-  el.innerHTML = `${icon}<span class="grow">${esc(msg)}</span>${opt.action ? `<button class="ta">${esc(opt.action)}</button>` : ''}<button class="ibtn ibtn-xs" aria-label="Dismiss" style="color:inherit;opacity:.6">${ic('x', 13)}</button>`;
+  const dismiss = opt.persistent ? '' : `<button class="ibtn ibtn-xs" aria-label="Dismiss" style="color:inherit;opacity:.6">${ic('x', 13)}</button>`;
+  el.innerHTML = `${icon}<span class="grow">${esc(msg)}</span>${opt.action ? `<button class="ta">${esc(opt.action)}</button>` : ''}${dismiss}`;
   const kill = () => {
     el.classList.add('out');
     setTimeout(() => el.remove(), 160);
@@ -21,9 +22,12 @@ export function toast(msg, opt = {}) {
       opt.onAction?.();
       kill();
     };
-  el.querySelector('.ibtn').onclick = kill;
   host.appendChild(el);
-  setTimeout(kill, opt.ms || 4200);
+  if (!opt.persistent) {
+    el.querySelector('.ibtn').onclick = kill;
+    setTimeout(kill, opt.ms || 4200);
+  }
+  return kill;
 }
 export function mutate(fn) {
   fn();

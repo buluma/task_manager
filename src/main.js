@@ -101,6 +101,18 @@ window.addEventListener('gr8r:conflict', () =>
 window.addEventListener('gr8r:rejected', ({ detail: { error } }) => toast(`Save rejected. ${error}`, { kind: 'err', ms: 600000 }));
 window.addEventListener('gr8r:rejected', ({ detail: { error } }) => runnerPauseRejected(error));
 window.addEventListener('gr8r:saved', runnerPauseSaved);
+let dismissUndurable;
+window.addEventListener('gr8r:undurable', ({ detail: undurable }) => {
+  if (undurable) {
+    dismissUndurable ??= toast('Browser storage could not save your edits. Keep this tab open until they sync or are saved locally. Reloading may lose them.', {
+      kind: 'err',
+      persistent: true,
+    });
+  } else {
+    dismissUndurable?.();
+    dismissUndurable = undefined;
+  }
+});
 
 const idle = () => !S.ui.modals.length && !S.ui.composer && !S.ui.editCell && !S.ui.pop && !document.activeElement?.matches('input,textarea,[contenteditable]');
 
