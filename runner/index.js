@@ -5,7 +5,7 @@ import { loadRepoEnv } from '../server/env.js';
 import { runClaimStages, withClaimLock } from './claims.js';
 import { queueTasks, readConfig, READY_LABEL } from './eligibility.js';
 import { createPublishRouter, publishRepos } from './publish.js';
-import { createClaude, createReviewStages } from './review.js';
+import { createClaude, createReviewStages, postEscalationComment } from './review.js';
 import { readRoutes } from './routing.js';
 import { runnerStatus } from './status.js';
 
@@ -76,8 +76,8 @@ async function main() {
     const runner = data.members.find(member => member.agent && member.name.toLowerCase() === 'runner');
     const codex = data.members.find(member => member.agent && member.name.toLowerCase() === 'codex');
     if (!runner || !codex) throw new Error('Register Runner and Codex as Gr8r agents before running pickup');
-    if (claude && !data.members.some(member => member.agent && member.name.toLowerCase() === 'claude'))
-      throw new Error('Register Claude as a Gr8r agent before enabling the review loop');
+    const reviewer = data.members.find(member => member.agent && member.name.toLowerCase() === 'claude');
+    if (claude && !reviewer) throw new Error('Register Claude as a Gr8r agent before enabling the review loop');
     const notify = notice => api('/api/notifications', notice);
     function routeFor(task) {
       const project = data.projects.find(project => project.id === task.project);
@@ -116,6 +116,7 @@ async function main() {
         if (!comments.some(comment => comment.by === runner.id && comment.text === text)) await api(route + '/comments', { text });
       },
       notify,
+      commentReview: (task, runId, notes) => postEscalationComment(api, task, runId, notes, reviewer?.id),
       notifyReview: notice => api('/api/notifications', notice, 'POST', 'Claude'),
       stages,
     };
