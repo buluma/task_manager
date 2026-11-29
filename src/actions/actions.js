@@ -14,6 +14,7 @@ import { addProject, changeProject, repoName } from '../core/projects.js';
 import { isWorkspace, workspaceOf } from '../core/workspaces.js';
 import { addMembers, removeMember } from '../core/members.js';
 import { addSub, removeSub, setSubDone } from '../core/subtasks.js';
+import { displayedSelection } from '../core/selection.js';
 import {
   D,
   S,
@@ -933,23 +934,34 @@ A.clearSel = () => {
   S.ui.sel.clear();
   render();
 };
+const selectedListIds = () =>
+  displayedSelection(
+    S.ui.sel,
+    $$('[data-task-row]').map(row => row.dataset.taskRow),
+  );
 A.bulkSet = el => {
   const f = el.dataset.f;
-  let v = el.dataset.v || null;
-  const ids = [...S.ui.sel];
+  const v = el.dataset.v || null;
+  const ids = selectedListIds();
   S.ui.pop = null;
+  if (!ids.length) {
+    render();
+    return;
+  }
   if (mutate(() => ids.forEach(id => applyPatch(task(id), { [f]: v })))) toast(`Updated ${ids.length} task${ids.length > 1 ? 's' : ''}`);
 };
 A.bulkDelete = () => {
-  const ids = [...S.ui.sel];
+  const ids = selectedListIds();
+  if (!ids.length) return;
+  const count = `${ids.length} task${ids.length > 1 ? 's' : ''}`;
   confirmDlg({
-    title: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}?`,
+    title: `Delete ${count}?`,
     body: 'The selected tasks, their subtasks, and comments will be permanently deleted.',
-    ok: `Delete ${ids.length} task${ids.length > 1 ? 's' : ''}`,
+    ok: `Delete ${count}`,
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (mutate(() => deleteTasks(ids))) toast(`Deleted ${ids.length} tasks`, { action: 'Undo', onAction: () => restore(snap) });
+      if (mutate(() => deleteTasks(ids))) toast(`Deleted ${count}`, { action: 'Undo', onAction: () => restore(snap) });
     },
   });
 };
