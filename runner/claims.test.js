@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { queueTasks } from './eligibility.js';
+import { validateImplementation } from './implementation.js';
 import { createReviewStages } from './review.js';
 import { readClaims, runClaimStages, runClaimTick, withClaimLock, writeClaims } from './claims.js';
 
@@ -128,6 +129,120 @@ test('an armed launch with no saved PID or recovery evidence fails once and leav
   assert.equal(notices[0].type, 'needs');
   assert.match(notices[0].snippet, /implementing/);
 });
+
+const validReport = JSON.stringify({ summary: 'Updated greeting', commands: [], openQuestions: [] });
+for (const { name, report, exitError, retryNotice } of [
+  { name: 'malformed report.json', report: '{not json' },
+  { name: 'non-zero exit without a report', exitError: 'Sandboxed Codex exited with 1' },
+  { name: 'non-zero exit with a valid candidate', exitError: 'Sandboxed Codex exited with 1', report: validReport },
+  { name: 'lost notice for a long implementation error', exitError: `Codex failed: ${'detail '.repeat(100)}`, report: validReport, retryNotice: true },
+]) {
+  test(`implementation failure reaches the Runner Inbox: ${name}`, async t => {
+    const file = await fixture(t);
+    const dir = dirname(file);
+    const worktree = join(dir, 'checkout');
+    await mkdir(worktree);
+    const git = (...args) =>
+      execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], { cwd: worktree, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    await writeFile(join(worktree, 'hello.txt'), 'hi\n');
+    git('add', 'hello.txt');
+    git('commit', '-qm', 'base');
+    const baseCommit = git('rev-parse', 'HEAD');
+    await writeFile(join(worktree, 'hello.txt'), 'hello\n');
+    git('commit', '-qam', 'implementation');
+    if (report !== undefined) await writeFile(join(worktree, 'report.json'), report);
+    if (report === validReport) {
+      // Run the real Git checks on this trusted fixture without requiring Bubblewrap namespaces in unit tests.
+      await writeFile(
+        join(dir, 'bwrap'),
+        `#!/bin/sh
+while [ "$1" != -- ]; do shift || exit 1; done
+shift
+[ "$1" = /usr/bin/git ] || exit 1
+shift
+exec git -C "$(dirname "$0")/checkout" "$@"
+`,
+        { mode: 0o700 },
+      );
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${dir}${delimiter}${originalPath}`;
+      t.after(() => {
+        process.env.PATH = originalPath;
+      });
+      await validateImplementation(worktree, baseCommit);
+    }
+
+    const routing = { projectId: 'p1', repo: 'owner/repo' };
+    const brief = { scope: 'Update the greeting', files: ['hello.txt'], failingTest: 'Assert it', done: 'It passes' };
+    await writeClaims(file, {
+      t1: { runId: 'run-1', phase: 'briefed', pid: null, worktree: null, startedAt: 1, reviewRound: 0, prepared: true, pending: null, routing, brief },
+    });
+    const logPath = join(dir, 'codex.log');
+    let thrown;
+    let reviews = 0;
+    const stages = createReviewStages({
+      dir,
+      routeFor: () => ({ ...routing, config: { base: 'main' } }),
+      claude: { review: async () => ({ verdict: 'approve', notes: 'ok' }) },
+      collect: async implementation => {
+        reviews++;
+        return { commit: implementation.commit, diff: 'd', tests: { passed: true, output: 'ok' } };
+      },
+      implement: async ({ checkpoint }) => {
+        await checkpoint({ pid: 424242, worktree, baseCommit });
+        try {
+          if (exitError) throw new Error(exitError);
+          return await validateImplementation(worktree, baseCommit);
+        } catch (error) {
+          thrown = new Error(`${error.message}. See ${logPath}`);
+          throw thrown;
+        }
+      },
+    });
+    let workerAlive = true;
+    const notices = [];
+    const tick = () =>
+      runClaimStages(file, async () => ({
+        tasks: [{ ...task, title: 'Fix greeting' }],
+        queue: async () => [],
+        stages,
+        identifyWorker: () => (workerAlive ? 'boot:1' : null),
+        notify: notice => {
+          if (retryNotice && workerAlive) throw new Error('Inbox unavailable');
+          notices.push(notice);
+        },
+        notifyReview: () => assert.fail('implementation failure must come from Runner'),
+      }));
+
+    const [firstTick] = await Promise.allSettled([tick()]);
+    const firstClaim = (await readClaims(file)).t1;
+    workerAlive = false;
+    await tick();
+
+    assert.ok(thrown);
+    assert.equal(notices.length, 1, 'expected one Runner notice');
+    assert.equal(notices[0].type, 'needs');
+    assert.equal(notices[0].text, 'Agent run needs recovery');
+    const { snippet } = notices[0];
+    if (retryNotice) {
+      assert.equal(firstTick.reason?.message, 'Inbox unavailable');
+      assert.equal(firstClaim.pending, 'implementing');
+      assert.equal(firstClaim.failure, snippet);
+      assert.ok(snippet.length <= 500);
+      assert.match(snippet, /^Codex failed: .*…\. See /);
+      assert.ok(snippet.endsWith(logPath));
+    } else {
+      assert.ok(snippet.includes(thrown.message), snippet);
+      assert.equal(firstTick.status, 'fulfilled');
+    }
+    const claim = (await readClaims(file)).t1;
+    assert.equal(claim.phase, 'failed');
+    assert.equal(claim.pending, null);
+    assert.equal(claim.failure, snippet);
+    assert.equal(reviews, 0);
+  });
+}
 
 for (const phase of ['failed', 'done']) {
   test(`a ${phase} claim can be picked up when the task is returned to Todo and marked ready`, async t => {

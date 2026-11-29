@@ -10,6 +10,22 @@ const nextPhase = phase => PHASES[PHASES.indexOf(phase) + 1];
 const final = claim => claim.phase === 'done' || claim.phase === 'failed' || claim.phase === 'handoff';
 export const activeClaim = claims => Object.entries(claims).find(([, claim]) => !final(claim));
 
+function implementationFailureMessage(error) {
+  const message = String(error?.message ?? error) || 'Implementation failed.';
+  const limit = 500;
+  if (message.length <= limit) return message;
+  // Keep the log reference that implementation errors append after the diagnostic.
+  const logMarker = '. See ';
+  const logStart = message.lastIndexOf(`${logMarker}/`);
+  if (logStart < 0) return `${message.slice(0, limit - 1)}…`;
+  const diagnostic = message.slice(0, logStart);
+  const path = message.slice(logStart + logMarker.length);
+  const diagnosticLength = Math.min(diagnostic.length, 80);
+  const pathLimit = limit - logMarker.length - diagnosticLength;
+  if (path.length > pathLimit) return `${diagnostic.slice(0, diagnosticLength)}${logMarker}…${path.slice(1 - pathLimit)}`;
+  return `${diagnostic.slice(0, limit - logMarker.length - path.length - 1)}…${logMarker}${path}`;
+}
+
 function validClaim(claim) {
   return (
     claim &&
@@ -215,6 +231,7 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
     return complete(result);
   }
   if (claim.pending) {
+    if (phase === 'implementing' && claim.failure) return fail(claim.failure);
     const recovered = await stage?.recover?.(claim, task);
     if (recovered) return complete(recovered);
     return fail(`Run ${claim.runId} was interrupted during ${phase}. Review its saved work before retrying.`);
@@ -237,18 +254,27 @@ export async function runClaimTick(file, { tasks = [], queue, prepare, stages = 
   }
   if (!stage) return claim;
   await save({ pending: phase });
-  const result = await stage.start(
-    claim,
-    async ({ pid, worktree, baseCommit, reviewRound, activityAt }) =>
-      save({
-        ...(pid !== undefined && { pid, workerIdentity: pid === null ? null : await identifyWorker(pid) }),
-        ...(worktree !== undefined && { worktree }),
-        ...(baseCommit !== undefined && { attemptBase: baseCommit }),
-        ...(reviewRound !== undefined && { reviewRound }),
-        ...(activityAt !== undefined && { activityAt }),
-      }),
-    task,
-  );
+  let result;
+  try {
+    result = await stage.start(
+      claim,
+      async ({ pid, worktree, baseCommit, reviewRound, activityAt }) =>
+        save({
+          ...(pid !== undefined && { pid, workerIdentity: pid === null ? null : await identifyWorker(pid) }),
+          ...(worktree !== undefined && { worktree }),
+          ...(baseCommit !== undefined && { attemptBase: baseCommit }),
+          ...(reviewRound !== undefined && { reviewRound }),
+          ...(activityAt !== undefined && { activityAt }),
+        }),
+      task,
+    );
+  } catch (error) {
+    if (phase !== 'implementing') throw error;
+    const failure = implementationFailureMessage(error);
+    // Record the failure before notifying so a later tick cannot recover a failed candidate.
+    await save({ failure, pid: null, workerIdentity: null });
+    return fail(failure);
+  }
   return result ? complete(result) : claim;
 }
 
