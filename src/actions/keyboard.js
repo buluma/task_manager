@@ -4,6 +4,7 @@ import { STATUSES } from '../core/constants.js';
 import { S } from '../core/store.js';
 import { go, render } from '../shell/render.js';
 import { closeModal } from '../overlays/modals.js';
+import { PALETTE_SCOPES } from '../overlays/palette.js';
 import { closePop } from '../overlays/popovers.js';
 import { A, KEY } from './actions.js';
 import { setDrawerW } from './drag-drop.js';
@@ -68,6 +69,14 @@ document.addEventListener('keydown', e => {
     }
   }
   if (pl) {
+    if (pl.mode === 'search' && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const current = PALETTE_SCOPES.findIndex(([scope]) => scope === pl.scope);
+      const step = e.key === 'ArrowRight' ? 1 : -1;
+      const [scope] = PALETTE_SCOPES[(current + step + PALETTE_SCOPES.length) % PALETTE_SCOPES.length];
+      A.palScope({ dataset: { v: scope } });
+      return;
+    }
     const n = pl._flat?.length || 0;
     if (e.key === 'ArrowDown') {
       e.preventDefault();

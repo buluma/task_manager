@@ -10,6 +10,14 @@ import { sortTasks } from '../shell/view-engine.js';
 import { searchAll } from '../pages/search.js';
 import { A } from '../actions/actions.js';
 
+export const PALETTE_SCOPES = [
+  ['all', 'All', 'layers'],
+  ['tasks', 'Tasks', 'circle-check'],
+  ['projects', 'Projects', 'folder'],
+  ['people', 'People', 'users'],
+  ['comments', 'Comments', 'message-square'],
+];
+
 export function commands() {
   return [
     { id: 'c-task', name: 'Create task', icon: 'plus', kbd: 'N', run: () => A.newTask(document.body) },
@@ -168,15 +176,10 @@ export function paletteHtml() {
     <div class="pal-in">${ic(pl.mode === 'search' ? 'search' : 'command', 17)}${pl.mode !== 'cmd' ? `<span class="badge" style="flex-shrink:0">${pl.mode === 'search' ? 'Search' : 'Workspace'}</span>` : ''}<input id="pal-in" data-in="palQ" value="${esc(pl.q)}" placeholder="${ph}" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-activedescendant="pi-${pl.hl}"><kbd>Esc</kbd></div>
     ${
       pl.mode === 'search'
-        ? `<div class="pal-scope" role="tablist">${[
-            ['all', 'All', 'layers'],
-            ['tasks', 'Tasks', 'circle-check'],
-            ['projects', 'Projects', 'folder'],
-            ['people', 'People', 'users'],
-            ['comments', 'Comments', 'message-square'],
-          ]
-            .map(([k, n, i]) => `<button role="tab" class="${pl.scope === k ? 'on' : ''}" data-a="palScope" data-v="${k}">${ic(i, 12)}${n}</button>`)
-            .join('')}</div>`
+        ? `<div class="pal-scope" role="tablist" aria-label="Search scope">${PALETTE_SCOPES.map(([scope, name, icon]) => {
+            const selected = pl.scope === scope;
+            return `<button role="tab" id="pal-scope-${scope}" aria-selected="${selected}" aria-controls="pal-list" tabindex="-1" class="${selected ? 'on' : ''}" data-a="palScope" data-v="${scope}">${ic(icon, 12)}${name}</button>`;
+          }).join('')}</div>`
         : ''
     }
     <div class="pal-list" id="pal-list" role="listbox">${
