@@ -684,7 +684,7 @@ export function createApp({
   const writeSeen = seen => fs.writeFileSync(seenFile, JSON.stringify(seen));
 
   /* Moves each task in Review whose linked PR has merged to Done, with an Inbox item naming the PR, and returns their
-     keys. index.js runs it every 10 minutes. A task is moved once per PR, remembered in pr-seen.json, so one put back
+     keys. index.js runs it every 5 minutes. A task is moved once per PR, remembered in pr-seen.json, so one put back
      in Review by hand stays there, across restarts too. Writes only when something moves. */
   async function closeMergedReviews() {
     if (!current) return [];
