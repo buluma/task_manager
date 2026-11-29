@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runClaimTick } from './claims.js';
-import { DependencyInstallFailed } from './implementation.js';
+import { DependencyInstallFailed, ImplementationStopped } from './implementation.js';
 import { ReviewDiffTooLarge } from './review-evidence.js';
 import { createClaude, createReviewStages } from './review.js';
 
@@ -209,3 +209,18 @@ test('a failed offline install during implementation escalates once from Runner'
   assert.equal(runnerNotices.length, 1);
   assert.match(runnerNotices[0].snippet, /Offline Bun install failed/);
 });
+
+for (const reason of ['idle', 'lingered', 'deadline']) {
+  test(`a worker stopped as ${reason} escalates once from Runner with its own reason`, async t => {
+    const message = `Codex stopped: ${reason} fixture reason`;
+    const { tick, calls, notices, runnerNotices } = await runner(t, { implementError: new ImplementationStopped(reason, message), runnerFailure: true });
+    await tick();
+    const failed = await tick();
+    assert.equal(failed.phase, 'failed');
+    assert.equal(failed.failure, message);
+    assert.equal(calls.filter(([kind]) => kind === 'codex').length, 1);
+    assert.deepEqual(notices, []);
+    assert.equal(runnerNotices.length, 1);
+    assert.equal(runnerNotices[0].snippet, message);
+  });
+}

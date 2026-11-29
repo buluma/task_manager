@@ -42,7 +42,16 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
   const socket = join(dir, 'inference.sock');
   let upstreamStatus = null;
   let requests = 0;
+  // The worker's idle check reads these: a long inference call is activity even while the worker prints nothing.
+  let inFlight = 0;
+  let lastActivityAt = 0;
   const server = createServer(async (req, res) => {
+    inFlight++;
+    lastActivityAt = Date.now();
+    res.once('close', () => {
+      inFlight--;
+      lastActivityAt = Date.now();
+    });
     if (req.method !== 'POST' || req.url !== '/v1/responses') return errorResponse(res, 404, 'Only POST /v1/responses is available');
     const abort = new AbortController();
     res.on('close', () => abort.abort());
@@ -93,6 +102,12 @@ export async function startInferenceRelay({ apiKey, model, fetchUpstream = fetch
     socket,
     get upstreamStatus() {
       return upstreamStatus;
+    },
+    get inFlight() {
+      return inFlight;
+    },
+    get lastActivityAt() {
+      return lastActivityAt;
     },
     async close() {
       const closed = new Promise((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));

@@ -157,6 +157,11 @@ export function createPublishStages({ dir, repo, token, routeFor, api, fetchGitH
       'Codex',
       `Implementation report for run ${claim.runId} (\`${commit}\`)\n\n${evidence(report.summary + '\n\nCommands and results\n' + commands + '\n\nOpen questions\n' + questions)}`,
     );
+    if (claim.implementation.stoppedAfterReport)
+      await comment(
+        'Runner',
+        `Run ${claim.runId}: Codex did not exit after writing report.json, so Runner stopped it. Commit \`${commit}\` still passed validation, the independent test run and Claude's review.`,
+      );
     await comment(
       'Claude',
       `Review for run ${claim.runId} (\`${commit}\`)\n\nVerdict: approve. Independent tests passed.\n\n${evidence(claim.review.notes + '\n\nTest output\n' + claim.review.tests.output)}`,

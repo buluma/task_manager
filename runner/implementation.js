@@ -13,6 +13,26 @@ const MAX_REPORT = 64 * 1024;
 const MAX_LOG_STREAM = 512 * 1024;
 const TRUNCATED_LOG = Buffer.from('\n[Codex output truncated]\n');
 const ACTIVITY_INTERVAL_MS = 5_000;
+const DEADLINE = '60m';
+// On Heimdal the longest quiet stretch seen in Codex runs was one 47 s inference call, and calls in flight never count as idle.
+// The cutoff leaves room for long quiet test runs and higher reasoning effort.
+const IDLE_MS = 10 * 60_000;
+// report.json is the last step Codex is asked to take, so a worker still quiet this long after writing it is treated as hung.
+const REPORT_GRACE_MS = 60_000;
+const WATCH_MS = 2_000;
+// coreutils timeout exits 124 when the command runs out of time, or 137 when it needed --kill-after.
+const DEADLINE_STATUSES = [124, 137];
+
+// Codex was stopped on time, or its leftover candidate failed validation. The owner must look before a retry.
+export class ImplementationStopped extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.name = 'ImplementationStopped';
+    this.reason = reason;
+  }
+}
+
+const duration = ms => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`);
 const bridge = fileURLToPath(new URL('./inference-bridge.js', import.meta.url));
 
 export const implementationAttemptId = ({ runId, reviewRound }) => `${runId}-${reviewRound}`;
@@ -196,7 +216,7 @@ export class DependencyInstallFailed extends Error {
   }
 }
 
-export const scopedSandbox = args => [
+export const scopedSandbox = (args, { deadline = DEADLINE } = {}) => [
   '--user',
   '--scope',
   '--quiet',
@@ -205,7 +225,7 @@ export const scopedSandbox = args => [
   '--',
   'timeout',
   '--kill-after=10s',
-  '60m',
+  deadline,
   'bwrap',
   ...args,
 ];
@@ -291,6 +311,11 @@ export async function runCodex({
   nodeModules,
   checkpoint = async () => {},
   activityIntervalMs = ACTIVITY_INTERVAL_MS,
+  inference,
+  idleMs = IDLE_MS,
+  reportGraceMs = REPORT_GRACE_MS,
+  watchMs = WATCH_MS,
+  deadline = DEADLINE,
 }) {
   if (typeof brief !== 'string' || !brief.trim()) throw new Error('Implementation brief is required');
   if (typeof codexBin !== 'string' || !isAbsolute(codexBin)) throw new Error('An absolute path to the native Codex binary is required');
@@ -314,9 +339,11 @@ export async function runCodex({
   const logPath = runLogPath(worktree);
   await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
   const log = await open(logPath, 'wx', 0o600);
-  const child = spawn('systemd-run', scopedSandbox([...sandbox(worktree, { codexBin: binary, codeModeHost, relay, toolchain, nodeModules }), ...command]), {
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  const child = spawn(
+    'systemd-run',
+    scopedSandbox([...sandbox(worktree, { codexBin: binary, codeModeHost, relay, toolchain, nodeModules }), ...command], { deadline }),
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  );
   const completion = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code, signal) => resolve({ code, signal }));
@@ -365,14 +392,53 @@ export async function runCodex({
     await activityWrite;
     if (pendingActivity !== undefined && !activityError) await (activityWrite = flushActivity());
   }
+  let lastActivity = Date.now();
+  function noteActivity(at = Date.now()) {
+    lastActivity = Math.max(lastActivity, at);
+    if (activityError) return;
+    pendingActivity = Math.max(pendingActivity ?? 0, at);
+    scheduleActivity();
+  }
+
+  // Output and inference requests both count as activity. Once report.json exists, the worker gets a short grace period to exit.
+  let stopReason;
+  let reportSeenAt;
+  let watchError;
+  let watching = false;
+  async function watchWorker() {
+    if (inference?.lastActivityAt > lastActivity) noteActivity(inference.lastActivityAt);
+    if (reportSeenAt === undefined) {
+      try {
+        await lstat(join(worktree, 'report.json'));
+        reportSeenAt = Date.now();
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+    if (inference?.inFlight > 0) return;
+    const quietFor = Date.now() - Math.max(lastActivity, reportSeenAt ?? 0);
+    if (quietFor < (reportSeenAt === undefined ? idleMs : reportGraceMs)) return;
+    stopReason = reportSeenAt === undefined ? 'idle' : 'lingered';
+    child.kill();
+  }
+  const watcher = setInterval(() => {
+    if (watching || stopReason || watchError) return;
+    watching = true;
+    watchWorker()
+      .catch(error => {
+        watchError = error;
+        child.kill();
+      })
+      .finally(() => {
+        watching = false;
+      });
+  }, watchMs);
+
   const capture = () => {
     // Each stream has its own budget so flooding stdout cannot crowd out stderr.
     let remaining = MAX_LOG_STREAM - TRUNCATED_LOG.length;
     return chunk => {
-      if (chunk.length && !activityError) {
-        pendingActivity = Date.now();
-        scheduleActivity();
-      }
+      if (chunk.length) noteActivity();
       if (remaining < 0 || logError) return;
       try {
         if (chunk.length) writeFileSync(log.fd, chunk.subarray(0, remaining));
@@ -402,11 +468,21 @@ export async function runCodex({
       ].join('\n'),
     );
     const { code, signal } = await completion;
+    clearInterval(watcher);
     await settleActivity();
     if (activityError) throw activityError;
+    if (watchError) throw watchError;
     if (logError) throw logError;
-    if (code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
+    if (stopReason === 'idle')
+      throw new ImplementationStopped(
+        'idle',
+        `Codex produced no output and made no inference request for ${duration(idleMs)}, so Runner stopped it. See ${logPath}`,
+      );
+    if (!stopReason && DEADLINE_STATUSES.includes(code))
+      throw new ImplementationStopped('deadline', `Codex reached the ${deadline} deadline and was stopped. See ${logPath}`);
+    if (!stopReason && code !== 0) throw new Error(`Sandboxed Codex exited with ${signal || code}. See ${logPath}`);
   } catch (error) {
+    clearInterval(watcher);
     child.kill();
     child.stdout.resume();
     child.stderr.resume();
@@ -416,11 +492,19 @@ export async function runCodex({
   } finally {
     await log.close();
   }
+  // A worker stopped after writing report.json gets no credit for it: the candidate passes the same checks, tests and review as any other.
+  let result;
   try {
-    return await validateImplementation(worktree, baseCommit);
+    result = await validateImplementation(worktree, baseCommit);
   } catch (error) {
+    if (stopReason === 'lingered')
+      throw new ImplementationStopped(
+        'lingered',
+        `Codex did not exit after writing report.json, so Runner stopped it after ${duration(reportGraceMs)}, and its candidate failed validation: ${error.message}. See ${logPath}`,
+      );
     throw new Error(`${error.message}. See ${logPath}`, { cause: error });
   }
+  return stopReason === 'lingered' ? { ...result, stoppedAfterReport: true } : result;
 }
 
 export async function validateImplementation(worktree, baseCommit) {
@@ -434,7 +518,7 @@ export async function runImplementation({ dir, config, runId, apiKey, model, cod
   try {
     const checkout = await createWorktree(dir, config, runId, startCommit);
     return await withToolchain(checkout.worktree, config.toolchain, mounts =>
-      runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, checkpoint }),
+      runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, inference: relay, checkpoint }),
     );
   } catch (error) {
     if (relay.upstreamStatus) throw new Error(`CLIProxyAPI Responses returned HTTP ${relay.upstreamStatus}. See ${runLogPath(worktreePath(dir, runId))}`);

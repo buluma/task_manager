@@ -110,3 +110,30 @@ test('relay stops forwarding after its per-run request budget', async t => {
   assert.match(over.text, /request limit/);
   assert.equal(forwarded, 64);
 });
+
+test('relay reports requests in flight and when it last saw one', async t => {
+  let release;
+  const held = new Promise(resolve => (release = resolve));
+  const relay = await startInferenceRelay({
+    apiKey: 'fixture-key',
+    model: 'fixture-model',
+    async fetchUpstream() {
+      await held;
+      return new Response('done');
+    },
+  });
+  t.after(relay.close);
+  assert.equal(relay.inFlight, 0);
+  assert.equal(relay.lastActivityAt, 0);
+  const before = Date.now();
+  const pending = send(relay.socket, 'POST', '/v1/responses', { model: 'fixture-model', input: 'Hello' });
+  while (relay.inFlight === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(relay.inFlight, 1);
+  assert.ok(relay.lastActivityAt >= before);
+  const started = relay.lastActivityAt;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  release();
+  assert.equal((await pending).text, 'done');
+  while (relay.inFlight !== 0) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(relay.lastActivityAt > started);
+});

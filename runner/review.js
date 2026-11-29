@@ -1,4 +1,4 @@
-import { DependencyInstallFailed, implementationAttemptId, runImplementation, validateImplementation } from './implementation.js';
+import { DependencyInstallFailed, ImplementationStopped, implementationAttemptId, runImplementation, validateImplementation } from './implementation.js';
 import { collectReviewEvidence, ReviewDiffTooLarge } from './review-evidence.js';
 
 const CLAUDE_ENDPOINT = 'http://127.0.0.1:8317/v1/messages';
@@ -68,7 +68,7 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
   const escalation = notes => ({ escalate: notes.slice(0, 500) });
   // A runner-side problem the owner must fix, reported by Runner rather than as a question from Claude.
   const runnerFailure = error => {
-    if (error instanceof DependencyInstallFailed) return { runnerFailure: error.message.slice(0, 500) };
+    if (error instanceof DependencyInstallFailed || error instanceof ImplementationStopped) return { runnerFailure: error.message.slice(0, 500) };
     throw error;
   };
   const routingChanged = () => escalation('The project or repository changed during this run. Confirm routing before returning the task to Todo.');

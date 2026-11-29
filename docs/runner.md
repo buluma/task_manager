@@ -46,6 +46,8 @@ Heimdal requires Bubblewrap, a systemd user manager, coreutils `timeout`, system
 
 The host saves stdout and stderr in `runs/<runId>.log` outside the checkout with mode `600` and a limit of 512 KiB per stream. Treat the contents as untrusted agent output.
 
+Runner tells three ways a Codex attempt can be stopped apart, and reports each one as a Needs you from Runner with its own reason and the log path. **Idle**: no output and no inference request for 10 minutes. A request still open at the relay never counts as idle, so a long inference call is safe. The longest quiet stretch seen on Heimdal so far was one 47-second call. **Lingered**: Codex wrote `report.json`, its last step, but stayed quiet for 60 seconds without exiting. Runner stops it and checks the candidate like any other. If the commit and report are valid, the run goes on to the independent tests and Claude's review, and the published task gets a note from Runner. If they are not valid, the run fails with that reason. **Deadline**: the attempt ran for the full 60 minutes and `timeout` stopped it. Any other non-zero exit is reported as before.
+
 The implementation must produce a new commit descended from the starting commit and a `report.json` with a `summary` string, a `commands` array of objects with `command` and `result` strings, and an `openQuestions` array of strings. The runner rejects missing, oversized, symlinked or malformed reports. It also rejects a report included in the new commits or any other uncommitted changes.
 
 To run a reviewed brief for an allowlisted project, supply the CLIProxyAPI client key to the host process as `GR8R_RUNNER_CLIPROXYAPI_API_KEY` and run:
