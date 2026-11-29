@@ -69,12 +69,16 @@ export function createTask(f) {
   fxSet({ added: t.id });
   return t;
 }
-/* Returns the next occurrence when completing a repeating task scheduled one. */
-export function applyPatch(t, patch) {
+function applyTaskPatch(t, patch) {
   const { changed, next } = changeTask(D(), t, patch, asMe());
   if (t.status === 'done' && changed.some(c => c.field === 'status')) fxSet({ done: t.id });
   if (next) fxSet({ added: next.id });
-  return next;
+  const messages = next ? [`Next “${t.title}” scheduled for ${fmtDate(next.due)}`] : [];
+  return { next, messages };
+}
+/* Returns the toasts to show when completing a repeating task schedules its next occurrence. */
+export function applyPatch(t, patch) {
+  return applyTaskPatch(t, patch).messages;
 }
 export function updateTask(id, patch) {
   if (id === '__form') {
@@ -85,13 +89,13 @@ export function updateTask(id, patch) {
   const t = task(id);
   if (!t) return;
   let next;
+  let messages;
   if (
     mutate(() => {
-      next = applyPatch(t, patch);
-    }) &&
-    next
+      ({ next, messages } = applyTaskPatch(t, patch));
+    })
   )
-    toast(`Next “${t.title}” scheduled for ${fmtDate(next.due)}`, { kind: 'info' });
+    messages.forEach(message => toast(message, { kind: 'info' }));
   return next;
 }
 export function confirmDlg(o) {

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { app, fields, page, S, emptyWorkspace } from './app-harness.js';
 import { TEAMS_SEED } from '../src/core/constants.js';
+import { fmtDate } from '../src/core/utils.js';
 
 function setup(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -44,6 +45,7 @@ function setup(t) {
 
   return {
     original,
+    toasts,
     toggle: () => app.A.toggleDone({ dataset: { id: original.id } }),
     successors: () => S.data.tasks.filter(task => task.id !== original.id),
     undo: () => toasts.findLast(el => el.innerHTML.includes('Completed')).undo.onclick(),
@@ -79,4 +81,22 @@ test('completion Undo keeps an edited weekly successor', t => {
     successors().map(task => [task.id, task.title]),
     [[next.id, 'Water the seedlings']],
   );
+});
+
+test('applyPatch returns recurrence messages for callers to display', t => {
+  const { original } = setup(t);
+  assert.deepEqual(app.applyPatch(original, { status: 'progress' }), []);
+  assert.deepEqual(app.applyPatch(original, { status: 'done' }), [`Next “Water plants” scheduled for ${fmtDate('2026-11-27')}`]);
+});
+
+test('bulk completion schedules one successor and shows its usual Undo toast', t => {
+  const { original, successors, toasts } = setup(t);
+  S.ui.pop = { key: 'p:p1' };
+  app.A.colDoneAll({ dataset: { id: 'progress' } });
+
+  assert.equal(original.status, 'done');
+  assert.equal(successors().length, 1);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].innerHTML, /Marked 1 tasks as done/);
+  assert.equal(typeof toasts[0].undo.onclick, 'function');
 });
