@@ -225,6 +225,17 @@ export class DependencyInstallFailed extends Error {
   }
 }
 
+// The project's own post-install command failed. It is project code, so the cache is not the problem and a retry gives the same result.
+export class PostInstallFailed extends Error {
+  constructor(command) {
+    super(
+      `The project's post-install command \`${command}\` failed in the offline install sandbox. Run it after \`bun install --ignore-scripts\` in a clean checkout to see why, then return the task to Todo.`,
+    );
+  }
+}
+const INSTALL_FAILED = 90;
+const POST_INSTALL_FAILED = 91;
+
 export const scopedSandbox = (args, { deadline = DEADLINE } = {}) => [
   '--user',
   '--scope',
@@ -258,14 +269,27 @@ export async function withToolchain(worktree, toolchain, use) {
       'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
       'tar -xf /tmp/source.tar -C /tmp/project',
       'cd /tmp/project',
-      'bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache',
+      `bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache || exit ${INSTALL_FAILED}`,
+      // Dependencies' install scripts stay off. A configured project command, such as one that patches dependencies, runs here
+      // with the same offline sandbox, before the result is mounted read-only.
+      `if [ -n "$1" ]; then /usr/bin/sh -c "$1" || exit ${POST_INSTALL_FAILED}; fi`,
       'if [ -d node_modules ]; then cp -a node_modules/. /runner/dependencies/; fi',
     ].join('\n');
     try {
-      await exec('systemd-run', scopedSandbox([...sandbox(worktree, { readOnly: true, toolchain: paths, installOutput: dir }), '/usr/bin/sh', '-c', install]), {
-        maxBuffer: 1024 * 1024,
-      });
-    } catch {
+      await exec(
+        'systemd-run',
+        scopedSandbox([
+          ...sandbox(worktree, { readOnly: true, toolchain: paths, installOutput: dir }),
+          '/usr/bin/sh',
+          '-c',
+          install,
+          'install',
+          toolchain.postInstall ?? '',
+        ]),
+        { maxBuffer: 1024 * 1024 },
+      );
+    } catch (error) {
+      if (error.code === POST_INSTALL_FAILED) throw new PostInstallFailed(toolchain.postInstall);
       throw new DependencyInstallFailed(toolchain.cache);
     }
     // The sandbox mounts a tmpfs here, and a read-only node_modules cannot gain the mountpoint later.

@@ -29,6 +29,9 @@ export async function readConfig(path) {
       !['node', 'bun', 'cache'].every(field => typeof entry.toolchain?.[field] === 'string' && isAbsolute(entry.toolchain[field]))
     )
       throw new Error(`Invalid runner toolchain for ${key}: expected absolute node, bun and cache paths`);
+    const postInstall = entry?.toolchain?.postInstall;
+    if (postInstall !== undefined && (typeof postInstall !== 'string' || !postInstall.trim() || postInstall.length > 1000))
+      throw new Error(`Invalid runner toolchain for ${key}: postInstall must be a non-empty command of at most 1000 characters`);
     if (
       !/^[A-Z][A-Z0-9]{1,5}$/.test(key) ||
       !entry ||

@@ -12,6 +12,7 @@ import {
   createWorktree,
   DependencyInstallFailed,
   ImplementationStopped,
+  PostInstallFailed,
   readReport,
   runCodex,
   sandbox,
@@ -439,5 +440,55 @@ test(
     ].join('\n');
     const { stdout } = await exec('bwrap', [...sandbox(dir, { readOnly: true, toolchain }), '/usr/bin/sh', '-c', script]);
     assert.equal(stdout, '127.0.0.1\nawk\n/usr/bin/git\nalternatives\nhosts\n');
+  },
+);
+
+test(
+  "a project's post-install command runs offline after the install and its changes reach the read-only dependencies",
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    await mkdir(join(project, 'scripts'), { recursive: true });
+    await mkdir(cache);
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture' }));
+    // Like OpenWA's postinstall: project code that patches what the install produced, with the toolchain on PATH and no network.
+    await writeFile(
+      join(project, 'scripts', 'patch.js'),
+      `const fs = require('node:fs');
+fs.mkdirSync('node_modules/fixture', { recursive: true });
+fs.writeFileSync('node_modules/fixture/marker', 'patched');
+require('node:dns').lookup('example.com', error => fs.writeFileSync('node_modules/fixture/network', error ? 'offline' : 'online'));
+`,
+    );
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun'), cache, postInstall: 'node scripts/patch.js' };
+    const output = await withToolchain(project, toolchain, async mounts => {
+      const script = 'cat node_modules/fixture/marker node_modules/fixture/network; if touch node_modules/fixture/marker 2>/dev/null; then echo writable; fi';
+      return (await exec('bwrap', [...sandbox(project, { ...mounts, readOnly: true }), '/usr/bin/sh', '-c', script])).stdout;
+    });
+    assert.equal(output, 'patchedoffline');
+  },
+);
+
+test(
+  "a failing post-install command is reported as the project's own failure, not as a cache problem",
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    await mkdir(project);
+    await mkdir(cache);
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture' }));
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const toolchain = { node: await which('node'), bun: await which('bun'), cache, postInstall: 'echo failing; exit 3' };
+    await assert.rejects(
+      withToolchain(project, toolchain, () => assert.fail('used dependencies whose post-install failed')),
+      error => error instanceof PostInstallFailed && error.message.includes('`echo failing; exit 3`') && !(error instanceof DependencyInstallFailed),
+    );
   },
 );
