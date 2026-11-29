@@ -162,6 +162,15 @@ export function watchRemote(apply, idle) {
   }, POLL_MS);
 }
 
+// Older servers omit closedTotals. An explicit null means the server has no moved work left to count.
+function withClosedTotals(state, totals) {
+  if (totals === undefined || JSON.stringify(state.data.closedTotals) === JSON.stringify(totals ?? undefined)) return state;
+  const data = { ...state.data };
+  if (totals === null) delete data.closedTotals;
+  else data.closedTotals = totals;
+  return { ...state, data };
+}
+
 /* Other writers lose no unrelated fields: each snapshot is merged against its own baseline. */
 export async function push(state) {
   if (state !== undefined) stage(state);
@@ -215,19 +224,20 @@ export async function push(state) {
       }
       if (!r.ok) throw new Error(`sync failed: ${r.status}`);
 
-      rev = (await r.json()).rev;
-      base = sent;
+      const saved = await r.json();
+      rev = saved.rev;
+      base = withClosedTotals(sent, saved.closedTotals);
       available = true;
-      merged ||= snapshots.some(([key]) => key !== sentOwn?.key);
-      let shown = sent;
+      merged ||= base !== sent || snapshots.some(([key]) => key !== sentOwn?.key);
+      let shown = base;
       if (own?.key === sentOwn?.key) own = null;
       else if (own) {
         // A newer edit can undo a field in the just-saved snapshot. Keep those edits when adopting the result.
-        shown = mergeState(sentOwn?.pending ?? own.base ?? undefined, sent, own.pending).state;
-        stageSnapshot(shown, sent);
+        shown = withClosedTotals(mergeState(sentOwn?.pending ?? own.base ?? undefined, sent, own.pending).state, saved.closedTotals);
+        stageSnapshot(shown, base);
         merged = true;
       }
-      displayedBase = sent;
+      displayedBase = base;
       if (merged) {
         window.dispatchEvent(new CustomEvent('gr8r:merged', { detail: { state: structuredClone(shown), conflicts: result.conflicts } }));
         merged = false;

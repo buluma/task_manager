@@ -302,6 +302,62 @@ const deferred = () => {
   return { promise, resolve };
 };
 
+for (const editDuringSave of [false, true]) {
+  test(editDuringSave ? 'saved closed totals preserve an edit made during the PUT' : 'a save applies the server totals after reopening moved work', async t => {
+    server = { rev: 1, state: ws() };
+    const moved = { ...server.state.data.tasks.shift(), status: 'done' };
+    server.state.data.closedTotals = { p1: { done: 1, cancelled: 0, members: {}, cycles: {} } };
+    globalThis.document = { querySelectorAll: () => [] };
+    t.after(() => delete globalThis.document);
+    const { adoptState, progressOf } = await import('./store.js');
+    const sync = await fresh();
+    const mine = await sync.pull();
+    mine.data.tasks.unshift({ ...moved, status: 'todo' });
+    adoptState(mine);
+    assert.equal(progressOf('p1'), 33);
+
+    const seen = events();
+    t.after(seen.stop);
+    const started = deferred();
+    const response = deferred();
+    const sent = [];
+    const originalFetch = globalThis.fetch;
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (options?.method !== 'PUT') return originalFetch(url, options);
+      sent.push(JSON.parse(options.body).state);
+      if (editDuringSave && sent.length === 1) {
+        started.resolve();
+        await response.promise;
+      }
+      const saved = await originalFetch(url, options);
+      if (!saved.ok) return saved;
+      delete server.state.data.closedTotals;
+      return Response.json({ rev: server.rev, closedTotals: null });
+    });
+
+    const saving = sync.push(mine);
+    if (editDuringSave) {
+      await started.promise;
+      mine.data.tasks[1].title = 'edited during the PUT';
+      sync.stage(mine);
+      response.resolve();
+    }
+    await saving;
+
+    assert.equal(seen.merged.length, 1);
+    adoptState(seen.merged[0].state);
+    assert.equal(progressOf('p1'), 0);
+    assert.equal(Object.hasOwn(seen.merged[0].state.data, 'closedTotals'), false);
+    assert.equal(sync.hasPending(), false);
+    assert.equal(sent.length, editDuringSave ? 2 : 1);
+    if (editDuringSave) {
+      assert.equal(sent[1].data.tasks[1].title, 'edited during the PUT');
+      assert.equal(Object.hasOwn(sent[1].data, 'closedTotals'), false);
+      assert.equal(seen.merged[0].state.data.tasks[1].title, 'edited during the PUT');
+    }
+  });
+}
+
 test('saving a snapshot leaves a newer version staged by another tab intact', async () => {
   globalThis.localStorage = memoryStorage();
   const originalFetch = globalThis.fetch;

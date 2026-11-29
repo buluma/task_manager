@@ -44,11 +44,11 @@ test('GET before any save is 404', async () => {
 test('PUT then GET round-trips state and bumps rev', async () => {
   const r1 = await put({ baseRev: 0, state });
   assert.equal(r1.status, 200);
-  assert.deepEqual(await r1.json(), { rev: 1 });
+  assert.deepEqual(await r1.json(), { rev: 1, closedTotals: null });
   const r2 = await (await fetch(`${base}/api/state`)).json();
   assert.deepEqual(r2, { rev: 1, state });
   const r3 = await put({ baseRev: 1, state });
-  assert.deepEqual(await r3.json(), { rev: 2 });
+  assert.deepEqual(await r3.json(), { rev: 2, closedTotals: null });
 });
 
 test('PUT with a stale baseRev is 409 and leaves data untouched', async () => {
