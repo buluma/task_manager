@@ -110,7 +110,8 @@ export function createReviewStages({ dir, routeFor, claude, apiKey, codexModel, 
         const config = scope(claim, task);
         if (!config) return routingChanged();
         const attemptId = implementationAttemptId(claim);
-        const taskData = JSON.stringify(taskFields(task));
+        // Escaping '<' leaves the JSON unchanged once parsed, so a description cannot close the section early.
+        const taskData = JSON.stringify(taskFields(task)).replace(/</g, '\\u003c');
         const reviewedBrief = briefText(claim.brief, claim.reviewRound ? claim.review?.notes : null);
         const implementation = await implement({
           dir,
