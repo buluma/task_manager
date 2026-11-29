@@ -9,7 +9,7 @@ import { ApiError, archiveTask, changeCtx, createTask, findTask, listTasks, loca
 import { archiveProject, createProjectNote, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } from './relations.js';
 import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
-import { createNotification, listNotifications, setRead } from './notifications.js';
+import { listNotifications, prepareNotification, setRead } from './notifications.js';
 import { addAgent, findAgent, listAgents } from './agents.js';
 import { backfillClosedAt, changeTask } from '../src/core/tasks.js';
 import { cycleStart, rollCycles } from '../src/core/cycles.js';
@@ -438,7 +438,8 @@ export function createApp({
       allow('GET', 'POST');
       if (method === 'GET') return json(res, 200, { notifications: listNotifications(needState().data, url.searchParams) });
       const body = await readJson(req, 'notification');
-      return json(res, 201, { notification: mutate((d, p, today, t) => createNotification(d, body, t)) });
+      const { unchanged, apply } = prepareNotification(needState().data, body, actor);
+      return json(res, 201, { notification: unchanged ?? mutate((d, p, today, t) => apply(d, t)) });
     }
     if (what === 'notifications' && parts.length === 2) {
       allow('PATCH');

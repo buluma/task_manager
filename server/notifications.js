@@ -24,6 +24,12 @@ export function listNotifications(data, params) {
 
 /* `task` (a key) is optional: without it the item is a general message. */
 export function createNotification(data, input, now) {
+  const { unchanged, apply } = prepareNotification(data, input);
+  return unchanged ?? apply(data, now);
+}
+
+/* Validate and check for a repeat before the server copies state. Apply changes to the copy. */
+export function prepareNotification(data, input, by = actorOf(data)) {
   const f = strictBody(input, ['text', 'snippet', 'type', 'task', 'dedupeKey']);
   const text = typeof f.text === 'string' ? f.text.trim() : '';
   if (!text) throw bad('text is required');
@@ -36,20 +42,26 @@ export function createNotification(data, input, now) {
   const { dedupeKey } = f;
   if (dedupeKey !== undefined && (!t || typeof dedupeKey !== 'string' || !dedupeKey.trim() || dedupeKey.length > 100))
     throw bad('dedupeKey requires a task and a non-empty string of at most 100 characters');
-  const by = actorOf(data);
   const snippet = f.snippet || '';
   if (dedupeKey !== undefined) {
-    const previous = data.notifs?.find(n => n.by === by && n.task === t.id && n.type === type && n.dedupeKey === dedupeKey);
-    if (previous) {
-      if (previous.snippet !== snippet) Object.assign(previous, { text, snippet, at: now, read: false });
-      return previous;
+    const index = (data.notifs ?? []).findIndex(n => n.by === by && n.task === t.id && n.type === type && n.dedupeKey === dedupeKey);
+    if (index !== -1) {
+      const previous = data.notifs[index];
+      if (previous.snippet === snippet) return { unchanged: previous };
+      return {
+        apply: (draft, now) => Object.assign(draft.notifs[index], { text, snippet, at: now, read: false }),
+      };
     }
   }
-  const n = { id: 'n' + rand(), type, by, text, snippet, at: now, read: false };
-  if (t) n.task = t.id;
-  if (dedupeKey !== undefined) n.dedupeKey = dedupeKey;
-  (data.notifs ??= []).push(n);
-  return n;
+  return {
+    apply(draft, now) {
+      const n = { id: 'n' + rand(), type, by, text, snippet, at: now, read: false };
+      if (t) n.task = t.id;
+      if (dedupeKey !== undefined) n.dedupeKey = dedupeKey;
+      (draft.notifs ??= []).push(n);
+      return n;
+    },
+  };
 }
 
 export function setRead(data, id, input) {
