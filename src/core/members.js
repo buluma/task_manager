@@ -24,6 +24,12 @@ export function addMembers(data, emails, { role, team }, newId) {
   return added;
 }
 
+const FORMER_MEMBER = 'Former member';
+
+export function memberName(data, id) {
+  return data.members.find(m => m.id === id)?.name ?? FORMER_MEMBER;
+}
+
 /* The member goes; every task they were assigned is unassigned and they leave every project. */
 export function removeMember(data, m) {
   data.members = data.members.filter(x => x !== m);

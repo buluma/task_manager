@@ -2,9 +2,10 @@
    The server keeps tasks closed long ago in closed.json (server/closed.js), not in the state: GET /api/closed lists
    them by project or text, and GET /api/closed/KEY has one with its comments. Answers are kept a couple of minutes.
    While one is on its way a reader gets undefined (show "Loading…"), and false when the server can't answer. */
+import { memberName } from '../core/members.js';
 import { ago, esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { canSee, inView, mem, proj } from '../core/store.js';
+import { D, canSee, inView, mem, proj } from '../core/store.js';
 import { render } from '../shell/render.js';
 import { stIcon } from './helpers.js';
 
@@ -82,7 +83,7 @@ export function movedModal(m, H) {
       <div class="row" style="gap:8px;margin-bottom:10px">${stIcon(t.status)}<span>${t.status === 'done' ? 'Done' : 'Cancelled'}</span>${t.assignee ? `<span class="faint">· ${esc(mem(t.assignee)?.name || '')}</span>` : ''}</div>
       ${desc ? `<p style="white-space:pre-wrap;margin:0 0 12px">${esc(desc)}</p>` : ''}
       <div class="eyebrow" style="margin:6px 0">Comments · ${comments.length}</div>
-      ${comments.map(c => `<div style="margin-bottom:10px"><div class="faint" style="font-size:12px">${esc(mem(c.by)?.name || c.by)} · ${esc(ago(c.at))}</div><div style="white-space:pre-wrap">${esc(c.text)}</div></div>`).join('') || '<span class="faint">No comments</span>'}
+      ${comments.map(c => `<div style="margin-bottom:10px"><div class="faint" style="font-size:12px">${esc(memberName(D(), c.by))} · ${esc(ago(c.at))}</div><div style="white-space:pre-wrap">${esc(c.text)}</div></div>`).join('') || '<span class="faint">No comments</span>'}
     </div>
     <div class="modal-f"><span class="sp"></span><button class="btn btn-secondary" data-a="closeModal">Close</button><button class="btn btn-primary" data-a="reopenMoved" data-key="${esc(t.key)}">${ic('rotate-ccw', 14)}Reopen</button></div>`;
 }
