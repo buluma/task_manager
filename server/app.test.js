@@ -358,6 +358,73 @@ test('closeMergedReviews moves Review tasks whose PR merged to Done, once, and t
   }
 });
 
+for (const [scenario, patch] of [
+  ['the repo changes', { repo: 'new/b' }],
+  ['the repo is cleared', { repo: null }],
+  ['the project is archived', { archived: true }],
+  ['the project is unchanged', null],
+]) {
+  test(`syncProjectPrs rechecks routing when ${scenario} during the lookup`, async () => {
+    const started = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    const pr = { ref: 'old/a#7', url: 'https://github.com/old/a/pull/7', title: 'Fix AA-1', body: '', branch: 'aa-1', state: 'merged' };
+    await stopServer();
+    server = createApp({
+      dataFile,
+      distDir: path.join(dir, 'dist'),
+      prStates: async refs => Object.fromEntries(refs.map(ref => [ref, 'merged'])),
+      pulls: async repo => {
+        started.resolve(repo);
+        return gate.promise;
+      },
+      token: 'test',
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${server.address().port}`;
+
+    const initial = workspace([{ id: 't1', key: 'AA-1', title: 'Task', status: 'review', project: 'p1' }]);
+    Object.assign(initial.data.projects[0], { key: 'AA', repo: 'old/a' });
+    const seeded = await put({ baseRev: 0, state: initial });
+    assert.equal(seeded.status, 200, await seeded.text());
+
+    const finder = server.syncProjectPrs();
+    try {
+      assert.equal(await started.promise, 'old/a');
+      if (patch) {
+        const response = await fetch(`${base}/api/projects/AA`, {
+          method: 'PATCH',
+          headers: { authorization: 'Bearer test', 'content-type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        assert.equal(response.status, 200);
+      }
+    } finally {
+      gate.resolve([pr]);
+      await finder;
+    }
+    await server.closeMergedReviews();
+
+    const {
+      state: { data },
+    } = await (await fetch(`${base}/api/state`)).json();
+    const seenFile = path.join(path.dirname(dataFile), 'pr-seen.json');
+    assert.deepEqual(
+      {
+        comments: data.comments.map(c => [c.task, c.text]),
+        status: data.tasks[0].status,
+        seen: fs.existsSync(seenFile) ? JSON.parse(fs.readFileSync(seenFile, 'utf8')).repos['old/a'] : undefined,
+      },
+      patch
+        ? { comments: [], status: 'review', seen: undefined }
+        : {
+            comments: [['t1', `PR: ${pr.url}`]],
+            status: 'done',
+            seen: { [pr.ref]: 'merged' },
+          },
+    );
+  });
+}
+
 test('syncProjectPrs links PRs that name a task in the project repo, moves a task to Review when its PR opens, and reports a close', async () => {
   let list = [];
   const asked = [];
