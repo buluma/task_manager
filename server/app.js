@@ -745,30 +745,19 @@ export function createApp({
 
       const seen = readSeen();
       const before = seen.repos[repo];
-      const next = {};
       const work = [];
-      let matched = false;
       for (const pr of list) {
         const event = before ? prEvent(before[pr.ref], pr.state) : null;
-        let matchedPr = false;
         for (const project of projects) {
           for (const key of prKeysIn(pr, project.key)) {
             const t = data.tasks.find(x => x.key === key && x.project === project.id && !x.archived);
             if (!t) continue;
-            matchedPr = true;
             const link = !existingPrLink(data, t, pr.url);
             const open = !['done', 'cancelled'].includes(t.status);
             if (link || (event && open)) work.push({ key, id: t.id, pr, link, event: open ? event : null });
           }
         }
-        if (matchedPr) {
-          next[pr.ref] = pr.state;
-          matched = true;
-        } else if (before && Object.hasOwn(before, pr.ref)) {
-          next[pr.ref] = before[pr.ref];
-        }
       }
-      if (list.length && !matched) continue;
       if (work.length)
         done.push(
           ...asGitHub((d, p, today, t) =>
@@ -794,7 +783,7 @@ export function createApp({
             }),
           ),
         );
-      seen.repos[repo] = next;
+      seen.repos[repo] = Object.fromEntries(list.map(pr => [pr.ref, pr.state]));
       writeSeen(seen);
     }
     return done;
