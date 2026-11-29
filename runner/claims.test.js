@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { queueTasks } from './eligibility.js';
-import { readClaims, runClaimTick, withClaimLock, writeClaims } from './claims.js';
+import { readClaims, runClaimStages, runClaimTick, withClaimLock, writeClaims } from './claims.js';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'gr8r-claims-'));
@@ -175,4 +175,95 @@ test('a reused PID does not block recovery of a pending stage', async t => {
   assert.equal(result.phase, 'implementing');
   assert.equal(result.pid, null);
   assert.equal(result.workerIdentity, null);
+});
+
+// Stages that each finish at once, recording the order they ran in. Overrides replace a stage.
+function quickStages(calls, overrides = {}) {
+  const stage = (name, extra = {}) => ({ ...extra, start: async () => (calls.push(name), {}) });
+  return {
+    briefed: stage('brief', { retryLimit: 3 }),
+    implementing: stage('implement'),
+    reviewing: stage('review', { retryLimit: 3 }),
+    approved: stage('approve'),
+    published: stage('publish', { retryLimit: 3 }),
+    done: stage('clean up', { retryLimit: 3 }),
+    ...overrides,
+  };
+}
+
+test('one tick runs a claim through every stage, re-reading the workspace before each stage', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  let reads = 0;
+  const stages = quickStages(calls);
+  const input = async () => (reads++, { tasks: [task], queue: async () => [task, { id: 't2', key: 'GR-2' }], prepare: async () => {}, stages });
+  const claim = await runClaimStages(file, input);
+  assert.equal(claim.phase, 'done');
+  assert.deepEqual(calls, ['brief', 'implement', 'review', 'approve', 'publish', 'clean up']);
+  assert.equal(reads, 6);
+  // The next ready task waits for the next tick instead of starting in this one.
+  assert.deepEqual(Object.keys(await readClaims(file)), ['t1']);
+});
+
+test('a review that asks for changes goes straight back to implementation in the same tick', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  let reviews = 0;
+  const stages = quickStages(calls, {
+    reviewing: { retryLimit: 3, start: async () => (calls.push('review'), reviews++ ? {} : { retry: true, review: { notes: 'fix it' } }) },
+  });
+  const claim = await runClaimStages(file, async () => ({ tasks: [task], queue: async () => [task], prepare: async () => {}, stages }));
+  assert.equal(claim.phase, 'done');
+  assert.equal(claim.reviewRound, 1);
+  assert.deepEqual(calls, ['brief', 'implement', 'review', 'implement', 'review', 'approve', 'publish', 'clean up']);
+});
+
+test('a failed attempt ends the tick so its retries wait for later ticks', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  const stages = quickStages(calls, {
+    reviewing: {
+      retryLimit: 3,
+      start: async () => {
+        calls.push('review');
+        throw new Error('CLIProxyAPI returned HTTP 503');
+      },
+    },
+  });
+  const input = async () => ({ tasks: [task], queue: async () => [task], prepare: async () => {}, stages });
+  const claim = await runClaimStages(file, input);
+  assert.equal(claim.phase, 'implementing');
+  assert.equal(claim.retryState.attempts, 1);
+  assert.deepEqual(calls, ['brief', 'implement', 'review']);
+  assert.equal((await runClaimStages(file, input)).retryState.attempts, 2);
+});
+
+test('a stage that is not configured ends the tick instead of looping', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  const stages = quickStages(calls);
+  delete stages.published;
+  delete stages.done;
+  const claim = await runClaimStages(file, async () => ({ tasks: [task], queue: async () => [task], prepare: async () => {}, stages }));
+  assert.equal(claim.phase, 'approved');
+  assert.deepEqual(calls, ['brief', 'implement', 'review', 'approve']);
+});
+
+test('a tick stops starting stages once its time budget is spent', async t => {
+  const file = await fixture(t);
+  const calls = [];
+  let clock = 0;
+  const stages = quickStages(calls, {
+    implementing: { start: async () => (calls.push('implement'), (clock += 31 * 60_000), {}) },
+  });
+  const input = async () => ({ tasks: [task], queue: async () => [task], prepare: async () => {}, stages });
+  const claim = await runClaimStages(file, input, { budgetMs: 30 * 60_000, now: () => clock });
+  assert.equal(claim.phase, 'implementing');
+  assert.deepEqual(calls, ['brief', 'implement']);
+  assert.equal((await runClaimStages(file, input, { now: () => clock })).phase, 'done');
+});
+
+test('with nothing to pick up, a chained tick returns at once', async t => {
+  const file = await fixture(t);
+  assert.equal(await runClaimStages(file, async () => ({ tasks: [], queue: async () => [], prepare: async () => {} })), null);
 });
