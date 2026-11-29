@@ -148,7 +148,8 @@ test('status accepts a legacy claim and reports unknown activity', processFixtur
   assert.match(output, /Last activity: unknown/);
 });
 
-// Install the watch before checking the file so an early write cannot be missed.
+// Install the watch before checking the file so an early write cannot be missed. Bun can drop later change events
+// for a file that is still being written, so a poll with no deadline backs the watch up; the test's timeout bounds it.
 function watchTruncatedLog(log) {
   const { promise, resolve, reject } = Promise.withResolvers();
   const check = () => {
@@ -161,8 +162,15 @@ function watchTruncatedLog(log) {
   };
   const watcher = watch(dirname(log), check);
   watcher.on('error', reject);
+  const poll = setInterval(check, 10);
   check();
-  return { truncated: promise, close: () => watcher.close() };
+  return {
+    truncated: promise,
+    close: () => {
+      clearInterval(poll);
+      watcher.close();
+    },
+  };
 }
 
 test('worker output advances persisted activity after the log fills', { timeout: 10_000 }, async t => {
