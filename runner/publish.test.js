@@ -10,6 +10,14 @@ import { createApp } from '../server/app.js';
 import { prKeysIn } from '../server/github.js';
 import { runClaimTick, writeClaims } from './claims.js';
 import { appPage, createPublishRouter, createPublishStages, prBody, publishRepos } from './publish.js';
+
+// The text GitHub displays for the escaped model prose in a PR body.
+const shown = body =>
+  body
+    .replaceAll('\u200b', '')
+    .replaceAll('<span>$</span>', '$')
+    .replaceAll('\u00a0', ' ')
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1');
 import { createReviewStages } from './review.js';
 
 const git = promisify(execFile);
@@ -134,7 +142,7 @@ async function publishScenario(t, { stoppedAfterReport = false } = {}) {
       'bun test',
       'Gr8r run: run-1',
     ])
-      assert.ok(request.body.replaceAll('\u200b', '').includes(part), part);
+      assert.ok(shown(request.body).includes(part), part);
     assert.ok(request.body.split('\n').includes('Gr8r run: run-1'));
     // Model-written text must not link the PR to other tasks or issues.
     assert.deepEqual(prKeysIn({ title: request.title, branch: request.head, body: request.body }, 'GR'), [live.key]);
@@ -272,7 +280,7 @@ for (const changedBase of [null, 'release']) {
       assert.equal(claim.phase, 'published');
       assert.equal(posts.length, 1);
       assert.equal(posts[0].base, claim.context.repository.base);
-      assert.ok(posts[0].body.includes(`Test command: ${claim.context.repository.test}\n`));
+      assert.ok(shown(posts[0].body).includes(`Test command: ${claim.context.repository.test}\n`));
     }
   });
 }
@@ -332,45 +340,95 @@ const fencedLines = body =>
     .filter((_, i) => i % 2 === 1)
     .flatMap(block => block.split('\n'));
 
-test('model text in the PR body wraps at 100 columns and keeps every word', async t => {
+const withCommand = (claim, result) => ({
+  ...claim,
+  implementation: { ...claim.implementation, report: { ...claim.implementation.report, commands: [{ command: 'bun test', result }] } },
+});
+const bodyOf = (task, claim) => prBody({ task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1', claim });
+
+test('command output in the PR body wraps at 100 columns and keeps every word', async t => {
   const { claim, task } = await fixture(t);
   const sentence = 'The live status check compares the workspace state, lock and runner environment while the tick may replace the claim.';
-  const notes = Array(30).fill(sentence).join(' ');
   const path = 'runner/' + 'deep/'.repeat(40) + 'file.js';
-  const body = prBody({
-    task,
-    commit: 'c'.repeat(40),
-    test: 'bun test',
-    marker: 'Gr8r run: run-1',
-    claim: { ...claim, review: { ...claim.review, notes: `${notes}\n${path}\n    indented  code\n${'    '.repeat(10)}${'word '.repeat(20)}` } },
-  });
+  const result = `${Array(30).fill(sentence).join(' ')}\n${path}\n    indented  code\n${'    '.repeat(10)}${'word '.repeat(20)}`;
+  const body = bodyOf(task, withCommand(claim, result));
   const lines = fencedLines(body);
   assert.ok(lines.length > 0);
   for (const line of lines) assert.ok(line.length <= 100, `${line.length}: ${line}`);
-  const review = body.split('## Review (Claude)')[1];
-  // Every word survives, including a paragraph that used to be cut at 1,000 characters.
-  assert.equal(review.replace(/\n/g, ' ').match(/compares the workspace state/g).length, 30);
-  assert.ok(review.replace(/\n/g, '').includes(path), 'a word longer than a line is split, not dropped');
-  assert.ok(review.includes('\n    indented  code\n'), 'a short line keeps its indentation and spacing');
-  assert.ok(review.includes(`\n${'    '.repeat(10)}word word`), 'a long indented line keeps its indentation on its first row');
+  // Every word survives, including a line that used to be cut at 1,000 characters.
+  assert.equal(body.replace(/\n/g, ' ').match(/compares the workspace state/g).length, 30);
+  assert.ok(body.replace(/\n/g, '').includes(path), 'a word longer than a line is split, not dropped');
+  assert.ok(body.includes('\n    indented  code\n'), 'a short line keeps its indentation and spacing');
+  assert.ok(body.includes(`\n${'    '.repeat(10)}word word`), 'a long indented line keeps its indentation on its first row');
 });
 
-test('splitting a long word never separates a surrogate pair', async t => {
+test('splitting a long word in command output never separates a surrogate pair', async t => {
   const { claim, task } = await fixture(t);
-  const notes = 'x'.repeat(99) + '\u{1F600}'.repeat(3);
-  const body = prBody({ task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1', claim: { ...claim, review: { ...claim.review, notes } } });
+  const body = bodyOf(task, withCommand(claim, 'x'.repeat(99) + '\u{1F600}'.repeat(3)));
   assert.ok(body.isWellFormed());
   assert.ok(body.includes('x'.repeat(99) + '\n' + '\u{1F600}'.repeat(3)));
 });
 
-test('a wrapped line that would open a code fence is quoted', async t => {
+test('a wrapped command line that would open a code fence is quoted', async t => {
   const { claim, task } = await fixture(t);
   const fence = String.fromCharCode(96).repeat(3);
-  const notes = 'x '.repeat(49) + fence + 'js then more words';
-  const body = prBody({ task, commit: 'c'.repeat(40), test: 'bun test', marker: 'Gr8r run: run-1', claim: { ...claim, review: { ...claim.review, notes } } });
-  const review = body.split('## Review (Claude)')[1];
-  assert.match(review, new RegExp(`^> ${fence}js then more words$`, 'm'));
+  const body = bodyOf(task, withCommand(claim, 'x '.repeat(49) + fence + 'js then more words'));
+  assert.match(body, new RegExp(`^> ${fence}js then more words$`, 'm'));
   assert.equal(body.match(/^```$/gm).length % 2, 0, 'model text cannot close or open a fence');
+});
+
+const hostile = [
+  'Ping @someone and @org/team, mail a@b.example, see #12, owner/repo#3 and GH-4.',
+  'Links https://example.invalid www.example.invalid <https://auto.invalid> [t](https://evil.invalid) ![i](https://img.invalid/x.png)',
+  '<b>bold</b> <img src=x onerror=alert(1)> <!-- c --> &lt;entity&gt; *em* _em_ ~~del~~ `code` :tada:',
+  '# heading',
+  '- item',
+  '1. one',
+  '> quote',
+  '| a | b |',
+  'Setext',
+  '===',
+  '$x^2$ and $$y$$',
+  'trailing backslash \\',
+].join('\n');
+
+test('model prose is plain wrapping text with every mark escaped and nothing linked', async t => {
+  const { claim, task } = await fixture(t);
+  const body = bodyOf(task, { ...claim, review: { ...claim.review, notes: hostile } });
+  const review = body.split('## Review (Claude)\n\n')[1].split('\n\n').slice(1, 3).join('\n\n');
+  assert.equal(shown(review), `Test command: bun test\n\n${hostile}`, 'GitHub shows exactly what the model wrote');
+  const marks = review.replaceAll('<span>$</span>', '').replaceAll('\u200b', '');
+  // Every ASCII punctuation mark carries a backslash, so no Markdown or HTML in model text takes effect.
+  assert.doesNotMatch(marks.replace(/\\[!-/:-@[-`{-~]/g, ''), /[!-/:-@[-`{-~]/);
+  for (const pattern of [/@(?!\u200b)/, /#(?!\u200b)/, /:\\?\/\\?\//, /\bwww\\?\./i, /\bGH\\?-/i, /(?<!<span>)\$/])
+    assert.doesNotMatch(review.replace(/:\u200b\\\/\\\//g, '').replace(/\b(?:www|gh)\u200b/gi, ''), pattern);
+  assert.ok(!review.includes('```'), 'prose is not fenced, so it wraps to the page');
+});
+
+test('a long prose paragraph is kept whole on one line with its indentation', async t => {
+  const { claim, task } = await fixture(t);
+  const paragraph = Array(40).fill('Claude checked the saved base and the test command').join(' ');
+  const body = bodyOf(task, { ...claim, review: { ...claim.review, notes: `${paragraph}\n    indented` } });
+  assert.ok(body.split('\n').includes(paragraph), 'no wrapping and no 1,000-character cut');
+  assert.ok(body.includes('\n\u00a0\u00a0\u00a0\u00a0indented'));
+});
+
+test('escaped prose is capped between characters and the body stays under the GitHub limit', async t => {
+  const { claim, task } = await fixture(t);
+  const worst = '$@#:'.repeat(3000);
+  const body = bodyOf(task, {
+    ...claim,
+    brief: { ...claim.brief, scope: worst },
+    implementation: { ...claim.implementation, report: { summary: worst, commands: [{ command: worst, result: worst }], openQuestions: [] } },
+    review: { ...claim.review, notes: worst },
+  });
+  assert.ok(body.length < 65_536, String(body.length));
+  assert.equal(body.match(/\(Cut to fit the PR description\.\)/g).length, 3);
+  for (const section of body.split('(Cut to fit the PR description.)').slice(0, 3)) {
+    const end = section.trimEnd();
+    assert.match(end, /(?:<span>\$<\/span>|\u200b|\\:)$/, end.slice(-30));
+  }
+  assert.ok(body.isWellFormed());
 });
 
 test("Codex's commands and the models are folded, and the summary, questions and review stay open", async t => {
@@ -400,7 +458,7 @@ test("Codex's commands and the models are folded, and the summary, questions and
     ['Commands and results (2)', 'Models'],
   );
   assert.equal(folded[0][1], 'bun test\nPassed\n\nbun run lint\nClean');
-  const open = body.replace(/<details>[\s\S]*?<\/details>/g, '');
+  const open = shown(body.replace(/<details>[\s\S]*?<\/details>/g, ''));
   for (const part of ['Changed the greeting', 'Open questions\nKeep the old name?', 'Looks good.', 'Test command: bun test'])
     assert.ok(open.includes(part), part);
   assert.equal(body.split('\n').at(-1), 'Gr8r run: run-1');
