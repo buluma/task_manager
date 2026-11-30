@@ -50,14 +50,58 @@ function evidence(value) {
   return ['```', ...lines.map(line => line.replace(/^(\s*)(?=`{3})/, '$1> ')), '```'].join('\n');
 }
 
+// Model prose renders as ordinary text, so it wraps to the width of the page. Backslash escapes stop Markdown and HTML,
+// but GitHub still links @mentions, #refs, GH- refs, URLs and www addresses after an escape, so a zero-width space breaks
+// each of those. Escaping makes the text longer, so the result has its own cap; with the 12,000-character code blocks
+// the whole body stays under GitHub's 65,536-character limit.
+const ZWSP = '\u200b';
+const MAX_PROSE = 16_000;
+// GitHub renders math between dollar signs even when they are escaped; a span is its documented way out.
+const escapeChar = char => (char === '$' ? '<span>$</span>' : /[!-/:-@[-`{-~]/.test(char) ? `\\${char}` : char);
+function proseText(value) {
+  const lines = [];
+  let budget = MAX_PROSE;
+  let cut = false;
+  const raws = String(value ?? '')
+    .slice(0, 12_000)
+    .split(/\r\n?|\n/);
+  for (const [index, raw] of raws.entries()) {
+    const line = raw
+      .replace(/\t/g, '    ')
+      .replace(/[@#]/g, `$&${ZWSP}`)
+      .replace(/:\/\//g, `:${ZWSP}//`)
+      .replace(/\b(www|gh)(?=[.-])/gi, `$1${ZWSP}`);
+    const indent = line.trim() ? line.length - line.trimStart().length : 0;
+    // Leading spaces would be dropped or start an indented code block; non-breaking spaces keep the indent.
+    const pieces = line.trim() ? [...'\u00a0'.repeat(indent), ...[...line.slice(indent)].map(escapeChar)] : [];
+    let text = '';
+    // Stop between escaped characters, so the cap never leaves half an escape, span or surrogate pair.
+    for (const piece of pieces) {
+      if (text.length + piece.length > budget) {
+        cut = true;
+        break;
+      }
+      text += piece;
+    }
+    lines.push(text);
+    budget -= text.length + 1;
+    if (!cut && budget < 0 && index < raws.length - 1) cut = true;
+    if (cut) break;
+  }
+  const text = lines.join('\n');
+  return cut ? `${text}\n\n(Cut to fit the PR description.)` : text;
+}
+
 // Long evidence starts collapsed. The summary is the runner's own text, never the model's.
 const folded = (summary, block) => `<details>\n<summary>${summary}</summary>\n\n${block}\n\n</details>`;
 
 // GitHub's closing keywords and the words the Gr8r server's PR finder reads before a task key (BODY_WORDS in
-// server/github.js). It scans the whole body, code blocks included, so model text is fenced and these words get a
-// zero-width space after them: a quoted "fixes GR8R-1" or "closes #7" must not link or close anything.
+// server/github.js). It scans the whole body, code blocks included, so these words in model text get a zero-width space
+// after them: a quoted "fixes GR8R-1" or "closes #7" must not link or close anything.
 const LINKING_WORDS = /\b(implements|implement|fixes|fix|fixed|closes|close|closed|resolves|resolve|resolved|part of|step of)(?=:?\s)/gi;
-const quoted = value => evidence(String(value ?? '').replace(LINKING_WORDS, '$1\u200b'));
+const unlinked = value => String(value ?? '').replace(LINKING_WORDS, `$1${ZWSP}`);
+const quoted = value => evidence(unlinked(value));
+const prose = value => proseText(unlinked(value));
 
 // GR8R_RUNNER_APP_URL is the browser address of the Gr8r app (not GR8R_URL, the API address the runner calls), used
 // for the task link in each PR. Unset means no link.
@@ -89,7 +133,7 @@ export function prBody({ task, claim, commit, test, marker, app }) {
   if (brief)
     parts.push(
       '## Task',
-      quoted(
+      prose(
         [
           `Scope: ${brief.scope}`,
           `Definition of done: ${brief.done}`,
@@ -100,11 +144,11 @@ export function prBody({ task, claim, commit, test, marker, app }) {
     );
   parts.push(
     '## Implementation (Codex)',
-    quoted(`${summary}\n\nOpen questions\n${openQuestions.join('\n') || 'None'}`),
+    prose(`${summary}\n\nOpen questions\n${openQuestions.join('\n') || 'None'}`),
     folded(`Commands and results (${commands.length})`, quoted(commands.map(({ command, result }) => `${command}\n${result}`).join('\n\n') || 'None')),
     '## Review (Claude)',
     `Claude approved commit \`${commit}\` after an independent test rerun passed. Test output and the full evidence are on the Gr8r task.`,
-    quoted(`Test command: ${test}\n\n${review.notes}`),
+    prose(`Test command: ${test}\n\n${review.notes}`),
   );
   if (models) parts.push(folded('Models', quoted(modelsText(models))));
   parts.push(marker);
