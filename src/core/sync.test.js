@@ -342,6 +342,9 @@ for (const [status, retryAfter, delay] of [
   [408, null, 5000],
   [429, '2', 2000],
   [429, 'Wed, 21 Oct 2026 07:28:00 GMT', 12000],
+  [429, '30', 30000],
+  [429, '86400', 300000],
+  [429, 'Wed, 28 Oct 2026 07:27:48 GMT', 300000],
   [429, '1.5', 5000],
 ]) {
   test(`HTTP ${status} with Retry-After ${retryAfter} retries the queued save`, async t => {

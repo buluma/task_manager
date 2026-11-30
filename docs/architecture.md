@@ -49,7 +49,7 @@ Dependencies point downward:
 
 ## Offline saves
 
-The workspace cache is written synchronously on each save. `gr8r.sync.v1` keeps the last synced revision and baseline plus a pending snapshot. A reload restores pending work before reading remote state; reconnecting sends it with its original revision, using the same three-way merge as concurrent online edits. Successful writes clear the pending snapshot. Network requests have timeouts and retry while the tab stays open. Workspace saves that return HTTP 408 or 429 keep edits queued and retry after the delay specified by a valid `Retry-After` header (seconds or an HTTP date), or after five seconds if the header is missing or invalid. Browser storage must be available to preserve offline work across browser restarts.
+The workspace cache is written synchronously on each save. `gr8r.sync.v1` keeps the last synced revision and baseline plus a pending snapshot. A reload restores pending work before reading remote state; reconnecting sends it with its original revision, using the same three-way merge as concurrent online edits. Successful writes clear the pending snapshot. Network requests have timeouts and retry while the tab stays open. Workspace saves that return HTTP 408 or 429 keep edits queued and retry after the delay specified by a valid `Retry-After` header (seconds or an HTTP date), capped at five minutes, or after five seconds if the header is missing or invalid. Browser storage must be available to preserve offline work across browser restarts.
 
 ## Shared and device settings
 
