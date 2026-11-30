@@ -282,6 +282,44 @@ test(
 );
 
 test(
+  'a project with patchedDependencies installs offline from the read-only cache and leaves the cache untouched',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = join(dir, 'project');
+    const cache = join(dir, 'cache');
+    const dep = join(dir, 'dep');
+    await mkdir(project);
+    await mkdir(cache);
+    await mkdir(dep);
+    await writeFile(join(dep, 'package.json'), JSON.stringify({ name: 'fixture-dep', version: '1.0.0', main: 'index.js' }));
+    await writeFile(join(dep, 'index.js'), "module.exports = 'original';\n");
+    const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+    const bun = await which('bun');
+    // Preseed the cache on the host as docs/runner.md says, with a patch committed the way `bun patch` writes one.
+    const env = { ...process.env, BUN_INSTALL_CACHE_DIR: cache };
+    await exec(bun, ['pm', 'pack', '--destination', project], { cwd: dep, env });
+    await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { 'fixture-dep': 'file:./fixture-dep-1.0.0.tgz' } }));
+    await exec(bun, ['install', `--cache-dir=${cache}`], { cwd: project, env });
+    await exec(bun, ['patch', 'fixture-dep'], { cwd: project, env });
+    await writeFile(join(project, 'node_modules', 'fixture-dep', 'index.js'), "module.exports = 'patched';\n");
+    await exec(bun, ['patch', '--commit', 'node_modules/fixture-dep', `--cache-dir=${cache}`], { cwd: project, env });
+    assert.ok(JSON.parse(await readFile(join(project, 'package.json'), 'utf8')).patchedDependencies);
+    await rm(join(project, 'node_modules'), { recursive: true });
+    const listing = async () => (await exec('find', [cache, '-printf', '%P %s\\n'])).stdout.split('\n').sort().join('\n');
+    const before = await listing();
+    const toolchain = { node: await which('node'), bun, cache };
+    const output = await withToolchain(project, toolchain, async mounts => {
+      const script = 'node -p "require(\'fixture-dep\')"';
+      return (await exec('bwrap', [...sandbox(project, { ...mounts, readOnly: true }), '/usr/bin/sh', '-c', script])).stdout;
+    });
+    assert.equal(output, 'patched\n');
+    assert.equal(await listing(), before);
+  },
+);
+
+test(
   'installed dependencies stay read-only but Vite can write its config bundle under node_modules/.vite-temp',
   { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
   async t => {

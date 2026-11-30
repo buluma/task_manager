@@ -274,7 +274,12 @@ export async function withToolchain(worktree, toolchain, use) {
       'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
       'tar -xf /tmp/source.tar -C /tmp/project',
       'cd /tmp/project',
-      `bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache || exit ${INSTALL_FAILED}`,
+      // With patchedDependencies, Bun first checks it can rename a temp file into the cache directory and stops with EROFS on the
+      // read-only mount, even when the patched package is cached. A throwaway directory of links into the read-only cache passes that
+      // check while the cached packages themselves stay read-only.
+      'mkdir /tmp/cache',
+      'find /runner/cache -mindepth 1 -maxdepth 1 -exec ln -s -t /tmp/cache {} +',
+      `bun install --offline --frozen-lockfile --ignore-scripts --cache-dir=/tmp/cache || exit ${INSTALL_FAILED}`,
       // Dependencies' install scripts stay off. A configured project command, such as one that patches dependencies, runs here
       // with the same offline sandbox, before the result is mounted read-only.
       `if [ -n "$1" ]; then /usr/bin/sh -c "$1" || exit ${POST_INSTALL_FAILED}; fi`,
