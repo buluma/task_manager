@@ -4,6 +4,7 @@ import { read, readPrefix, remove, replace, write } from './persist.js';
 
 const URL_STATE = '/api/state';
 const RETRY_MS = 5000;
+const MAX_RETRY_AFTER_MS = 5 * 60 * 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const POLL_MS = 5000;
 const MAX_MERGES = 3;
@@ -186,14 +187,14 @@ function retryDelay(response) {
   if (!header) return RETRY_MS;
   if (/^\d+$/.test(header)) {
     const delay = Number(header) * 1000;
-    return Number.isSafeInteger(delay) ? delay : RETRY_MS;
+    return Number.isSafeInteger(delay) ? Math.min(delay, MAX_RETRY_AFTER_MS) : RETRY_MS;
   }
   // Date.parse also accepts values such as "1.5". Require an HTTP-date shape first.
   const httpDate = /^(?:[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT|[A-Z][a-z]+, \d{2}-[A-Z][a-z]{2}-\d{2} \d{2}:\d{2}:\d{2} GMT)$/;
   const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/;
   const utcDate = asctime.test(header) ? header + ' GMT' : header;
   const date = httpDate.test(header) || utcDate !== header ? Date.parse(utcDate) : NaN;
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : RETRY_MS;
+  return Number.isFinite(date) ? Math.min(Math.max(0, date - Date.now()), MAX_RETRY_AFTER_MS) : RETRY_MS;
 }
 
 function scheduleRetry(delay) {
