@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { addLabel, removeLabel } from '../src/core/labels.js';
+import { removeLevel } from '../src/core/priorities.js';
+import { workspaceViewDraft, workspaceViewKey } from '../src/core/workspace-views.js';
 import { mergeState } from '../src/core/merge.js';
 import { normalizeState, STATE_VERSION } from './state.js';
 
@@ -194,4 +197,89 @@ test('the runner pause is optional, and a malformed one is rejected', () => {
     state.data.runner = runner;
     assert.throws(() => normalizeState(state), path, JSON.stringify(runner));
   }
+});
+
+const workspaceView = {
+  id: 'queue',
+  name: 'Overdue',
+  project: null,
+  workspace: 'work',
+  layout: 'table',
+  visibleColumns: ['title', 'due', 'project'],
+  filters: [{ f: 'due', op: 'is', v: ['overdue'] }],
+  sort: { f: 'due', dir: 1 },
+  group: 'project',
+};
+
+test('workspace saved views validate scope, layout and columns', () => {
+  const input = legacy();
+  input.data.savedViews = [workspaceView];
+  assert.deepEqual(normalizeState(input).data.savedViews, [workspaceView]);
+  for (const [patch, error] of [
+    [{ workspace: 'unknown' }, /workspace/],
+    [{ workspace: undefined }, /workspace/],
+    [{ project: 'p1' }, /project/],
+    [{ layout: 'calendar' }, /layout/],
+    [{ visibleColumns: 'title' }, /visibleColumns/],
+    [{ visibleColumns: ['title', 1] }, /visibleColumns/],
+    [{ visibleColumns: ['title', 'unknown'] }, /visibleColumns/],
+  ]) {
+    input.data.savedViews = [{ ...workspaceView, ...patch }];
+    assert.throws(() => normalizeState(input), error);
+  }
+});
+
+test('workspace records and drafts merge independently and retain their settings after reload', () => {
+  const input = legacy();
+  const project = { id: 'project-view', project: 'p1', name: 'Project filter', type: 'list', filters: [] };
+  input.data.savedViews = [project, workspaceView];
+  const base = normalizeState(input);
+  const mine = structuredClone(base);
+  const theirs = structuredClone(base);
+  const key = workspaceViewKey(workspaceView.id);
+  mine.views[key] = { ...workspaceViewDraft(workspaceView), group: 'none' };
+  mine.data.savedViews[0].name = 'Renamed project filter';
+  const personal = { ...workspaceView, id: 'personal-queue', workspace: 'personal', layout: 'board' };
+  theirs.data.savedViews.push(personal);
+  theirs.data.savedViews[1].name = 'Work overdue';
+
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.deepEqual(conflicts, []);
+  const loaded = normalizeState(JSON.parse(JSON.stringify(state)));
+  assert.deepEqual(loaded.data.savedViews, [{ ...project, name: 'Renamed project filter' }, { ...workspaceView, name: 'Work overdue' }, personal]);
+  assert.deepEqual(loaded.views[key], mine.views[key]);
+});
+
+test('concurrent saves with matching names preserve both views with unique names per scope', () => {
+  const base = normalizeState(legacy());
+  const mine = structuredClone(base);
+  const theirs = structuredClone(base);
+  mine.data.savedViews.push({ ...workspaceView, id: 'mine', name: 'OVERDUE' });
+  theirs.data.savedViews.push(workspaceView);
+  assert.throws(() => normalizeState({ ...base, data: { ...base.data, savedViews: [...theirs.data.savedViews, ...mine.data.savedViews] } }), /duplicate name/);
+
+  const { state, conflicts } = mergeState(base, mine, theirs);
+  assert.deepEqual(conflicts, [['data', 'savedViews', 'mine', 'name']]);
+  const saved = normalizeState(state).data.savedViews;
+  assert.equal(saved.find(view => view.id === 'mine').name, 'OVERDUE (2)');
+  assert.deepEqual(
+    saved.find(view => view.id === workspaceView.id),
+    workspaceView,
+  );
+});
+
+test('label and priority deletion clean workspace records and their synced drafts', () => {
+  const state = normalizeState(legacy());
+  const label = addLabel(state.data, { name: 'Ops', color: 'blue' });
+  const saved = {
+    ...workspaceView,
+    filters: [{ f: 'labels', op: 'is', v: [label.id] }, { f: 'priority', op: 'is', v: ['urgent', 'high'] }, ...workspaceView.filters],
+  };
+  state.data.savedViews.push(saved);
+  const draft = (state.views[workspaceViewKey(saved.id)] = workspaceViewDraft(saved));
+  removeLabel(state.data, label.id, 0, state.views);
+  removeLevel(state.data, 'urgent', 'none', 0, state.views);
+  const expected = [{ f: 'priority', op: 'is', v: ['high'] }, ...workspaceView.filters];
+  assert.deepEqual(saved.filters, expected);
+  assert.deepEqual(draft.filters, expected);
 });

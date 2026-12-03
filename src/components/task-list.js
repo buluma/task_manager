@@ -8,6 +8,7 @@ import { PR, ST } from '../core/constants.js';
 import { displayedSelection, listDisplay } from '../core/selection.js';
 import { D, S, commentsOf, currentCycle, isOver, mem, pColor, proj, task } from '../core/store.js';
 import { av, closedCls, dueHtml, empty, lbl, prIcon, prPill, stIcon, stPill } from '../ui/helpers.js';
+import { viewOf } from '../shell/view-engine.js';
 import { fxc } from '../shell/render.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { prBadge } from '../ui/pr-state.js';
@@ -102,7 +103,7 @@ export function listHtml(groups, key, opt = {}) {
         `<button class="btn btn-primary btn-sm" data-a="newTask" ${opt.project ? `data-project="${opt.project}"` : ''}>${ic('plus', 14)}New task</button>`,
       )
     );
-  const v = S.views[key];
+  const v = viewOf(key);
   const display = listDisplay(groups, key, S.ui.collapsedGroups);
   return `<div class="tlist" role="table" aria-label="Tasks">
     <div class="thead" style="--cols:${tpl}" role="row">

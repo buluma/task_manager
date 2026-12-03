@@ -5,6 +5,7 @@
    changed the same value, theirs is kept and the path is reported. */
 
 import { depCycle } from './deps.js';
+import { workspaceViewNameKey } from './workspace-views.js';
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = v => (v === undefined ? v : structuredClone(v));
@@ -155,11 +156,37 @@ function reconcileDependencies(data, theirs, conflicts) {
   }
 }
 
+/* Concurrent saves can use the same name. Keep both records and preserve the server's name. */
+function reconcileWorkspaceViewNames(data, theirs, conflicts) {
+  const names = new Set();
+  const duplicates = [];
+  const remote = new Map((theirs?.savedViews || []).map(view => [view.id, view]));
+  const views = (data?.savedViews || []).filter(view => view.project === null && typeof view.name === 'string');
+  const onServer = view => remote.get(view.id)?.name === view.name && remote.get(view.id)?.workspace === view.workspace;
+  for (const view of [...views.filter(onServer), ...views.filter(view => !onServer(view))]) {
+    const key = view.workspace + ':' + workspaceViewNameKey(view.name);
+    if (names.has(key)) duplicates.push(view);
+    else names.add(key);
+  }
+  for (const view of duplicates) {
+    const stem = view.name.trim();
+    let n = 2;
+    let key;
+    do {
+      view.name = `${stem} (${n++})`;
+      key = view.workspace + ':' + workspaceViewNameKey(view.name);
+    } while (names.has(key));
+    names.add(key);
+    conflicts.push(['data', 'savedViews', view.id, 'name']);
+  }
+}
+
 export function mergeState(base, mine, theirs) {
   const mergeConflicts = [];
   const state = merge3(base, mine, theirs, [], mergeConflicts);
   const conflicts = rekey(state?.data, base?.data, mine?.data, theirs?.data, mergeConflicts);
   reconcileMembers(state?.data, conflicts);
+  reconcileWorkspaceViewNames(state?.data, theirs?.data, conflicts);
   reconcileDependencies(state?.data, theirs?.data, conflicts);
   return { state, conflicts };
 }

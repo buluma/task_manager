@@ -9,7 +9,7 @@ import { WORKSPACES } from '../core/workspaces.js';
 import { av, avStack, prIcon, stIcon } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { FIELDS, viewOf } from '../shell/view-engine.js';
-import { TCOLS } from '../views/table.js';
+import { TCOLS } from '../core/table-columns.js';
 import { calendarOverflowItems, startOfWeek } from '../views/calendar.js';
 import { ctxMenu } from './context-menu.js';
 

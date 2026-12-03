@@ -5,21 +5,9 @@ import { S, commentsOf, isOver, mem, pColor, proj, task } from '../core/store.js
 import { av, dueHtml, empty, lbl, prPill, stIcon, stPill } from '../ui/helpers.js';
 import { groupTasks, viewOf } from '../shell/view-engine.js';
 import { prLinkOf } from '../core/pr-links.js';
+import { TCOLS } from '../core/table-columns.js';
 import { prBadge } from '../ui/pr-state.js';
 
-export const TCOLS = [
-  ['title', 'Task', 314],
-  ['status', 'Status', 132],
-  ['priority', 'Priority', 112],
-  ['assignee', 'Assignee', 156],
-  ['due', 'Due date', 112],
-  ['start', 'Start date', 112],
-  ['labels', 'Labels', 180],
-  ['deps', 'Dependencies', 150],
-  ['estimate', 'Estimate', 92],
-  ['created', 'Created', 112],
-  ['project', 'Project', 156],
-];
 function prCell(t) {
   const pr = prLinkOf(commentsOf(t.id));
   return pr ? prBadge(pr, 12, 'faint') : '';

@@ -14,6 +14,7 @@ import { setRunnerPaused } from '../core/runner.js';
 import { linkTo } from '../core/links.js';
 import { addTask, changeTask, defaultDates, nextKey } from '../core/tasks.js';
 import { addProject, changeProject, repoName } from '../core/projects.js';
+import { workspaceViewKey, workspaceViewNameTaken, workspaceViewSettings, workspaceViews } from '../core/workspace-views.js';
 import { isWorkspace, workspaceOf } from '../core/workspaces.js';
 import { addMembers, removeMember } from '../core/members.js';
 import { addSub, removeSub, setSubDone } from '../core/subtasks.js';
@@ -42,11 +43,11 @@ import {
 import { effectiveDark } from '../core/theme.js';
 import { mutate, toast } from '../ui/toast.js';
 import { autosize, focusKey, fxSet, go, render } from '../shell/render.js';
-import { tasksView } from '../pages/tasks.js';
+import { activeWorkspaceView, tasksView } from '../pages/tasks.js';
 import { projectListView } from '../pages/project.js';
 import { myTasksView } from '../pages/my-tasks.js';
 import { cyclesView } from '../pages/cycles.js';
-import { viewOf, visibleBoardTasks } from '../shell/view-engine.js';
+import { editView, viewOf, visibleBoardTasks } from '../shell/view-engine.js';
 import { TEMPLATES, closeModal, openModal } from '../overlays/modals.js';
 import { closePop, openPop, tgt } from '../overlays/popovers.js';
 
@@ -1037,7 +1038,7 @@ A.bulkDelete = () => {
 
 /* views: sort, group, filters, columns */
 A.sortBy = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   const f = el.dataset.f;
   if (S.ui.justResized) return;
   v.sort = v.sort.f === f ? { f, dir: -v.sort.dir } : { f, dir: 1 };
@@ -1045,19 +1046,19 @@ A.sortBy = el => {
   render();
 };
 A.setSort = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   v.sort = { f: el.dataset.v, dir: v.sort.dir || 1 };
   S.ui.pop = null;
   save();
   render();
 };
 A.setSortDir = el => {
-  viewOf(el.dataset.key).sort.dir = +el.dataset.v;
+  editView(el.dataset.key).sort.dir = +el.dataset.v;
   save();
   render();
 };
 A.setGroup = el => {
-  viewOf(el.dataset.key).group = el.dataset.v;
+  editView(el.dataset.key).group = el.dataset.v;
   S.ui.pop = null;
   save();
   render();
@@ -1068,29 +1069,30 @@ A.toggleGroup = el => {
   render();
 };
 A.setViewMode = el => {
-  viewOf(el.dataset.key).mode = el.dataset.v;
+  editView(el.dataset.key).mode = el.dataset.v;
   save();
   render();
 };
 A.toggleCol2 = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   const c = el.dataset.v;
   v.hidden = v.hidden.includes(c) ? v.hidden.filter(x => x !== c) : [...v.hidden, c];
   save();
   render();
 };
 A.resetCols = el => {
-  viewOf(el.dataset.key).colW = {};
+  editView(el.dataset.key).colW = {};
   S.ui.pop = null;
   save();
   render();
 };
 IN.viewQ = el => {
-  viewOf(el.dataset.key).q = el.value;
+  editView(el.dataset.key).q = el.value;
+  if (el.dataset.key.startsWith('wv:')) save();
   render();
 };
 A.addFilter = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   v.filters.push({ f: el.dataset.f, op: 'is', v: [] });
   if (S.ui.pop?.type === 'filter') S.ui.pop.edit = v.filters.length - 1;
   else {
@@ -1106,14 +1108,14 @@ A.fEdit = el => {
   render();
 };
 A.fToggleVal = el => {
-  const f = viewOf(el.dataset.key).filters[+el.dataset.i];
+  const f = editView(el.dataset.key).filters[+el.dataset.i];
   const x = el.dataset.v;
   f.v = f.v.includes(x) ? f.v.filter(y => y !== x) : [...f.v, x];
   save();
   render();
 };
 A.rmFilter = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   v.filters.splice(+el.dataset.i, 1);
   if (S.ui.pop && S.ui.pop.type === 'fvals') S.ui.pop = null;
   if (S.ui.pop?.type === 'filter') S.ui.pop.edit = null;
@@ -1121,7 +1123,7 @@ A.rmFilter = el => {
   render();
 };
 A.clearFilters = el => {
-  const v = viewOf(el.dataset.key);
+  const v = editView(el.dataset.key);
   v.filters = [];
   v.q = '';
   S.ui.pop = null;
@@ -1129,7 +1131,7 @@ A.clearFilters = el => {
   render();
 };
 IN.fField = el => {
-  const f = viewOf(el.dataset.key).filters[+el.dataset.i];
+  const f = editView(el.dataset.key).filters[+el.dataset.i];
   f.f = el.value;
   f.v = [];
   S.ui.pop.edit = +el.dataset.i;
@@ -1137,7 +1139,7 @@ IN.fField = el => {
   render();
 };
 IN.fOp = el => {
-  viewOf(el.dataset.key).filters[+el.dataset.i].op = el.value;
+  editView(el.dataset.key).filters[+el.dataset.i].op = el.value;
   save();
   render();
 };
@@ -1180,6 +1182,69 @@ A.delView = el => {
   if (S.ui.params.tab === 'v:' + v.id) go('project', { id: v.project, tab: 'list' }, { tab: true });
   else render();
   toast(`Deleted view “${v.name}”`);
+};
+
+function workspaceViewNamePrompt(title, scope, saved, run) {
+  openModal({
+    type: 'prompt',
+    title,
+    label: 'View name',
+    value: saved?.name,
+    run: name => {
+      if (!name) return;
+      if (workspaceViewNameTaken(D(), scope, name, saved?.id)) {
+        toast('A view with that name already exists in this scope', { kind: 'error' });
+        return;
+      }
+      run(name);
+    },
+  });
+}
+A.saveWorkspaceView = () => {
+  const scope = S.ui.workspace;
+  const { key } = tasksView();
+  workspaceViewNamePrompt('Save workspace view', scope, null, name => {
+    const id = uid('v');
+    D().savedViews.push({ id, name, project: null, workspace: scope, ...workspaceViewSettings(viewOf(key)) });
+    save();
+    go('tasks', { tab: workspaceViewKey(id) }, { tab: true });
+  });
+};
+A.updateWorkspaceView = () => {
+  const saved = activeWorkspaceView();
+  if (!saved) return;
+  const key = workspaceViewKey(saved.id);
+  Object.assign(saved, workspaceViewSettings(viewOf(key)));
+  delete S.views[key];
+  save();
+  render();
+};
+A.revertWorkspaceView = () => {
+  const saved = activeWorkspaceView();
+  if (!saved) return;
+  delete S.views[workspaceViewKey(saved.id)];
+  save();
+  render();
+};
+A.renameWorkspaceView = () => {
+  const saved = activeWorkspaceView();
+  if (!saved) return;
+  workspaceViewNamePrompt('Rename view', saved.workspace, saved, name => {
+    const current = workspaceViews(D(), saved.workspace).find(view => view.id === saved.id);
+    if (!current) return;
+    current.name = name;
+    save();
+    render();
+  });
+};
+A.deleteWorkspaceView = () => {
+  const saved = activeWorkspaceView();
+  if (!saved) return;
+  D().savedViews = D().savedViews.filter(view => view !== saved);
+  delete S.views[workspaceViewKey(saved.id)];
+  save();
+  go('tasks', {}, { tab: true });
+  toast(`Deleted view “${saved.name}”`);
 };
 
 /* board column menu */

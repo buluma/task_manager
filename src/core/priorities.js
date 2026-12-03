@@ -1,6 +1,7 @@
 /* Edits to the priority scale, shared by the sync server's API and the settings screen so both
    enforce the same rules. The scale is workspace state (data.priorities). Until someone edits it the
    state has no such field and the defaults apply. Every function validates before it mutates. */
+import { workspaceViewDrafts } from './workspace-views.js';
 import { DEFAULT_PRIOS, applyPriorities } from './constants.js';
 
 export class ScaleError extends Error {
@@ -71,9 +72,9 @@ export function patchLevel(data, id, input) {
 
 /* Saved views keep priority ids in their filters. Drops ids that are no longer on the scale, and any filter
    left with none, so a deleted level cannot linger in a view. */
-function pruneViewFilters(data) {
+function pruneViewFilters(data, views = {}) {
   const known = new Set(scaleOf(data).map(p => p.id));
-  for (const view of data.savedViews || []) {
+  for (const view of [...(data.savedViews || []), ...workspaceViewDrafts(data, views)]) {
     if (!view.filters) continue;
     view.filters = view.filters
       .map(f => (f.f === 'priority' && Array.isArray(f.v) ? { ...f, v: f.v.filter(id => known.has(id)) } : f))
@@ -102,7 +103,7 @@ export function adoptPriorities(data) {
 }
 
 /* Tasks (archived ones too) on the removed level move to `replace`. Returns how many moved. */
-export function removeLevel(data, id, replace = 'none', now) {
+export function removeLevel(data, id, replace = 'none', now, views = {}) {
   find(data, id);
   if (id === 'none') throw bad('the "none" priority cannot be deleted');
   if (replace === id) throw bad('replace must be a different priority');
@@ -115,6 +116,6 @@ export function removeLevel(data, id, replace = 'none', now) {
       t.updated = now;
       moved++;
     }
-  pruneViewFilters(data);
+  pruneViewFilters(data, views);
   return moved;
 }
