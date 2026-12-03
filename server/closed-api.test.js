@@ -368,6 +368,11 @@ test('the app reads moved tasks through the open /api/closed; the CLI lists them
     assert.deepEqual(found.body, list.body);
   }
   assert.deepEqual((await get('/api/closed?cycle=2026-10-26')).body, { total: 0, tasks: [] });
+  for (const cycle of ['10/05/2026', '2026-10-5', '2026-02-30', 'current']) {
+    const bad = await get(`/api/closed?cycle=${encodeURIComponent(cycle)}`);
+    assert.equal(bad.status, 400, cycle);
+    assert.equal(bad.body.error, 'cycle must be YYYY-MM-DD');
+  }
   const one = await get('/api/closed/gr-1');
   assert.equal(one.status, 200);
   assert.equal(one.body.task.key, 'GR-1');
