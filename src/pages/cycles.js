@@ -1,13 +1,15 @@
 /* ---------- CYCLES ---------- */
 import { esc, fmtDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { D, allTasks, closedHere, currentCycle, isOpen } from '../core/store.js';
+import { D, S, allTasks, closedHere, currentCycle, isOpen } from '../core/store.js';
 import { carriedInto, cycleBreakdown, cycleEnd, cycleStats, pastCycles } from '../core/cycles.js';
 import { applyView, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { movedList, movedRows, movedVisible } from '../ui/moved.js';
 import { stIcon } from '../ui/helpers.js';
 
+/* Previous cycles shown at first, and how many more each "older" click reveals (S.ui.pastCycles, this tab only). */
+export const PAST_STEP = 8;
 const range = id => `${fmtDate(id)} – ${fmtDate(cycleEnd(id))}`;
 
 function pastRow(tasks, id, moved) {
@@ -89,7 +91,9 @@ export function pageCycles() {
   const moved = closedHere(); // tasks closed long ago, counted but no longer in the app's state
   const { total, done: nDone } = cycleStats(tasks, cur, moved);
   const carried = carriedInto(tasks, cur);
-  const past = pastCycles(tasks, cur, moved).slice(0, 8);
+  const allPast = pastCycles(tasks, cur, moved);
+  const past = allPast.slice(0, S.ui.pastCycles || PAST_STEP);
+  const older = allPast.length - past.length;
   return `<div class="page flush">
     <div class="ph"><div><h1>Cycle · ${esc(range(cur))}</h1>
       <p>${nDone} of ${total} done${carried ? ` · ${carried} carried over from earlier` : ''}. Unfinished work rolls into the next cycle automatically.</p></div>
@@ -97,6 +101,14 @@ export function pageCycles() {
     <div style="padding:0 var(--gutter) 12px"><div class="prog green"><i style="--p:${total ? nDone / total : 0}"></i></div></div>
     ${viewToolbar(key, { group: false })}
     <div class="list-wrap">${listHtml(groups, key, { cols: ['status', 'priority', 'due', 'cycle'], complete: true, drag: false, keepEmpty: true })}</div>
-    ${past.length ? `<div class="eyebrow" style="padding:20px var(--gutter) 6px">Previous cycles</div>${past.map(id => pastRow(tasks, id, moved)).join('')}` : ''}
+    ${
+      past.length
+        ? `<div class="eyebrow" style="padding:20px var(--gutter) 6px">Previous cycles</div>${past.map(id => pastRow(tasks, id, moved)).join('')}${
+            older
+              ? `<button class="btn btn-ghost" style="margin:8px var(--gutter)" data-a="morePastCycles">Show ${Math.min(older, PAST_STEP)} of ${older} older cycle${older === 1 ? '' : 's'}</button>`
+              : ''
+          }`
+        : ''
+    }
   </div>`;
 }
