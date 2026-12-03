@@ -189,3 +189,28 @@ test('saved queues use live Tasks visibility and project tabs still load project
   act('go', { r: 'project', id: 'p1', tab: 'v:' + workspaceId });
   assert.equal(projectListView(), null);
 });
+
+test('a workspace view deleted elsewhere leaves no draft, and an unknown view writes nothing', () => {
+  setup();
+  act('saveWorkspaceView');
+  nameView('Kept');
+  act('saveWorkspaceView');
+  nameView('Gone');
+  const [kept, gone] = S.data.savedViews;
+  for (const view of [kept, gone]) {
+    S.views['wv:' + view.id] = { ...viewOf('wv:' + view.id), q: 'draft' };
+  }
+  S.views['sv:project-view'] = { filters: [] };
+
+  // Another device deleted "Gone"; this tab adopts the merged result with the draft still in its views.
+  const state = structuredClone({ data: S.data, prefs: S.prefs, views: S.views });
+  state.data.savedViews = state.data.savedViews.filter(view => view.id !== gone.id);
+  adoptState(state);
+  assert.deepEqual(Object.keys(S.views).sort(), ['sv:project-view', 'tasks', 'wv:' + kept.id].sort());
+
+  const before = Object.keys(S.views).length;
+  const transient = viewOf('wv:missing');
+  assert.deepEqual(transient.filters, []);
+  assert.equal(S.views['wv:missing'], undefined);
+  assert.equal(Object.keys(S.views).length, before);
+});

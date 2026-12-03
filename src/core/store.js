@@ -12,6 +12,7 @@ import { read, write } from './persist.js';
 import { pruneHistory } from './history.js';
 import { addClosed } from './closed-totals.js';
 import { backfillClosedAt } from './tasks.js';
+import { pruneWorkspaceViewDrafts } from './workspace-views.js';
 
 export const STORE_KEY = 'gr8r.v2';
 /* The workspace this device shows (personal, work or all), kept apart from the synced state so each device has its own. */
@@ -53,7 +54,7 @@ export const saved = await initialize(local);
 export const S = {
   data: saved?.data || emptyWorkspace(),
   prefs: Object.assign({}, DEFAULT_PREFS, saved?.prefs || {}, devicePrefs(local?.prefs)),
-  views: saved?.views || {},
+  views: pruneWorkspaceViewDrafts(saved?.data || {}, saved?.views || {}),
   ui: {
     fx: {},
     route: 'home',
@@ -103,7 +104,7 @@ const snapshot = () => ({ data: S.data, prefs: sharedPrefs(S.prefs), views: S.vi
 export function adoptState(state) {
   S.data = state.data;
   S.prefs = { ...DEFAULT_PREFS, ...sharedPrefs(state.prefs || {}), ...devicePrefs(S.prefs) };
-  S.views = state.views || {};
+  S.views = pruneWorkspaceViewDrafts(state.data, state.views || {});
   adoptPriorities(S.data);
   adoptLabels(S.data);
   cache();
