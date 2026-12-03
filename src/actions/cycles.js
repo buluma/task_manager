@@ -8,6 +8,7 @@ import { mutate, toast } from '../ui/toast.js';
 import { render } from '../shell/render.js';
 import { retryMovedList } from '../ui/moved.js';
 import { openModal } from '../overlays/modals.js';
+import { PAST_STEP } from '../pages/cycles.js';
 import { A, createTask, updateTask } from './actions.js';
 
 /* Moves unfinished tasks from past cycles into the current one. True when anything moved. */
@@ -18,6 +19,10 @@ export function rollNow() {
 }
 
 A.openCycleBreakdown = el => openModal({ type: 'cycleBreakdown', id: el.dataset.id });
+A.morePastCycles = () => {
+  S.ui.pastCycles = (S.ui.pastCycles || PAST_STEP) + PAST_STEP;
+  render();
+};
 A.retryCycleBreakdown = el => {
   retryMovedList({ cycle: el.dataset.id });
   render();
