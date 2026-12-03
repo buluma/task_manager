@@ -70,22 +70,23 @@ export const FIELDS = {
     ],
   },
 };
+const defaultView = key => ({
+  filters: [],
+  /* My Tasks keeps manual, which pageMyTasks reads as "by due date" */
+  sort: { f: key === 'mytasks' ? 'manual' : 'created', dir: 1 },
+  group: key === 'tasks' || key === 'mytasks' ? 'status' : 'status',
+  q: '',
+  hidden: ['start', 'created', 'deps'],
+  colW: {},
+  showDone: true,
+});
 export function viewOf(key) {
   if (key.startsWith('wv:') && !S.views[key]) {
     const saved = D().savedViews.find(view => view.project === null && workspaceViewKey(view.id) === key);
-    if (saved) return workspaceViewDraft(saved);
+    // A view that is gone (deleted on another device) gets a default that is never stored, so nothing stray syncs.
+    return saved ? workspaceViewDraft(saved) : defaultView(key);
   }
-  if (!S.views[key])
-    S.views[key] = {
-      filters: [],
-      /* My Tasks keeps manual, which pageMyTasks reads as "by due date" */
-      sort: { f: key === 'mytasks' ? 'manual' : 'created', dir: 1 },
-      group: key === 'tasks' || key === 'mytasks' ? 'status' : 'status',
-      q: '',
-      hidden: ['start', 'created', 'deps'],
-      colW: {},
-      showDone: true,
-    };
+  if (!S.views[key]) S.views[key] = defaultView(key);
   return S.views[key];
 }
 export function editView(key) {
