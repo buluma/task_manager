@@ -2,10 +2,11 @@
 import { esc, fmtDate } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { D, allTasks, closedHere, currentCycle, isOpen } from '../core/store.js';
-import { cycleBreakdown, cycleEnd, cycleStats, pastCycles } from '../core/cycles.js';
+import { carriedInto, cycleBreakdown, cycleEnd, cycleStats, pastCycles } from '../core/cycles.js';
 import { applyView, viewOf, viewToolbar } from '../shell/view-engine.js';
 import { listHtml } from '../components/task-list.js';
 import { movedList, movedRows, movedVisible } from '../ui/moved.js';
+import { stIcon } from '../ui/helpers.js';
 
 const range = id => `${fmtDate(id)} – ${fmtDate(cycleEnd(id))}`;
 
@@ -41,7 +42,7 @@ export function cycleBreakdownModal({ id }, H) {
       members
         .map(t =>
           liveIds.has(t.id)
-            ? `<div class="row" style="min-height:32px;font-size:13px"><span class="num faint">${esc(t.key)}</span><span>${esc(t.title)}</span></div>`
+            ? `<button class="row" style="height:32px;font-size:13px;width:100%;text-align:left;gap:8px" data-a="openTask" data-id="${esc(t.id)}">${stIcon(t.status)}<span class="num faint">${esc(t.key)}</span><span class="grow trunc">${esc(t.title)}</span></button>`
             : movedRows([t]),
         )
         .join('') || '<p class="faint">No tasks</p>'
@@ -87,10 +88,11 @@ export function pageCycles() {
   const { key, cur, tasks, me, groups } = cyclesView();
   const moved = closedHere(); // tasks closed long ago, counted but no longer in the app's state
   const { total, done: nDone } = cycleStats(tasks, cur, moved);
+  const carried = carriedInto(tasks, cur);
   const past = pastCycles(tasks, cur, moved).slice(0, 8);
   return `<div class="page flush">
     <div class="ph"><div><h1>Cycle · ${esc(range(cur))}</h1>
-      <p>${nDone} of ${total} done. Unfinished work rolls into the next cycle automatically.</p></div>
+      <p>${nDone} of ${total} done${carried ? ` · ${carried} carried over from earlier` : ''}. Unfinished work rolls into the next cycle automatically.</p></div>
       <div class="acts"><button class="btn btn-secondary" data-a="quickAdd">${ic('zap', 14)}Quick add</button><button class="btn btn-primary" data-a="newTask" data-assignee="${me}">${ic('plus', 14)}New task</button></div></div>
     <div style="padding:0 var(--gutter) 12px"><div class="prog green"><i style="--p:${total ? nDone / total : 0}"></i></div></div>
     ${viewToolbar(key, { group: false })}

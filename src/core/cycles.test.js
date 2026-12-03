@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addClosed, summarizeClosed } from './closed-totals.js';
-import { cycleBreakdown, cycleEnd, cycleStart, cycleStats, pastCycles, rollCycles } from './cycles.js';
+import { carriedInto, cycleBreakdown, cycleEnd, cycleStart, cycleStats, pastCycles, rollCycles } from './cycles.js';
 
 test('cycleStart finds the first day of the week for any week start', () => {
   // 2026-10-17 is a Saturday.
@@ -112,4 +112,17 @@ test('cancelled tasks are neither carried forward nor counted as planned work', 
   const tasks = [mk('a', '2026-10-05', 'cancelled'), mk('b', '2026-10-12', 'cancelled'), mk('c', '2026-10-12', 'done')];
   assert.equal(rollCycles(tasks, '2026-10-12'), 0);
   assert.deepEqual(cycleStats(tasks, '2026-10-12'), { total: 1, done: 1, carried: 0 });
+});
+
+test('carriedInto counts planned work in a cycle that came from an earlier one', () => {
+  const tasks = [
+    mk('a', '2026-10-12', 'todo', { past: ['2026-10-05'] }),
+    mk('b', '2026-10-12', 'done', { past: ['2026-09-28', '2026-10-05'] }),
+    mk('c', '2026-10-12'),
+    mk('d', '2026-10-12', 'cancelled', { past: ['2026-10-05'] }),
+    mk('e', '2026-10-12', 'todo', { past: ['2026-10-05'], archived: true }),
+    mk('f', '2026-10-19', 'todo', { past: ['2026-10-12'] }),
+  ];
+  assert.equal(carriedInto(tasks, '2026-10-12'), 2);
+  assert.equal(carriedInto([], '2026-10-12'), 0);
 });

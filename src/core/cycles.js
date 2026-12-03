@@ -51,6 +51,10 @@ export function cycleBreakdown(tasks, id) {
   return { ...groups, total: groups.done.length + groups.carried.length };
 }
 
+/* Planned work in cycle `id` that was carried in from an earlier cycle. Moved tasks are closed long ago, so the
+   current cycle never needs their counts. */
+export const carriedInto = (tasks, id) => tasks.filter(t => t.cycle === id && (t.past || []).length && cycleBucket(t, id)).length;
+
 /* `closed` (optional) is addClosed's sum for tasks moved out of the state (closed-totals.js), counted in too. */
 export function cycleStats(tasks, id, closed) {
   const { total, done, carried } = cycleBreakdown(tasks, id);
