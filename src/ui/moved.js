@@ -5,7 +5,7 @@
 import { memberName } from '../core/members.js';
 import { ago, esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { D, canSee, inView, mem, proj } from '../core/store.js';
+import { D, mem, proj, projectHere } from '../core/store.js';
 import { render } from '../shell/render.js';
 import { stIcon } from './helpers.js';
 
@@ -26,15 +26,14 @@ function get(url) {
   return hit?.value;
 }
 
-export const movedList = params => get(`/api/closed?${new URLSearchParams(params)}`);
+const listUrl = params => `/api/closed?${new URLSearchParams(params)}`;
+export const movedList = params => get(listUrl(params));
+export const retryMovedList = params => cache.delete(listUrl(params));
 export const movedTask = key => get(`/api/closed/${encodeURIComponent(key)}`);
 /* After reopening one, so lists and counts are asked for again. */
 export const forgetMoved = () => cache.clear();
 
-const visible = t => {
-  const p = proj(t.project);
-  return canSee(p) && inView(p);
-};
+export const movedVisible = t => projectHere(proj(t.project));
 const plain = html =>
   (html || '')
     .replace(/<[^>]+>/g, ' ')
@@ -44,7 +43,7 @@ const plain = html =>
 /* One row per moved task the viewer can see; opens the moved-task view. */
 export function movedRows(tasks) {
   return tasks
-    .filter(visible)
+    .filter(movedVisible)
     .map(
       t =>
         `<button class="row" style="height:32px;font-size:13px;width:100%;text-align:left;gap:8px" data-a="openMoved" data-key="${esc(t.key)}">${stIcon(t.status)}<span class="num faint">${esc(t.key)}</span><span class="grow trunc">${esc(t.title)}</span><span class="faint" style="font-size:12px">${t.closedAt ? esc(ago(t.closedAt)) : ''}</span></button>`,

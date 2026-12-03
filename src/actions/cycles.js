@@ -6,6 +6,7 @@ import { D, S, currentCycle, save, task } from '../core/store.js';
 import { rollCycles } from '../core/cycles.js';
 import { mutate, toast } from '../ui/toast.js';
 import { render } from '../shell/render.js';
+import { retryMovedList } from '../ui/moved.js';
 import { openModal } from '../overlays/modals.js';
 import { A, createTask, updateTask } from './actions.js';
 
@@ -15,6 +16,12 @@ export function rollNow() {
   save();
   return true;
 }
+
+A.openCycleBreakdown = el => openModal({ type: 'cycleBreakdown', id: el.dataset.id });
+A.retryCycleBreakdown = el => {
+  retryMovedList({ cycle: el.dataset.id });
+  render();
+};
 
 A.toggleCycle = el => {
   const t = task(el.dataset.id);
