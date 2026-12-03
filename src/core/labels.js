@@ -4,6 +4,7 @@
    the CLI, imports) are labels too: they show in the list, gray, and the first edit makes them the workspace's own.
    Ids never change, so tasks keep pointing at a renamed label; a new label's id is the name it was given. Every
    function validates before it mutates. */
+import { workspaceViewDrafts } from './workspace-views.js';
 import { DEFAULT_LABELS, LABEL_COLORS, applyLabels, sameLabel } from './constants.js';
 
 export class LabelError extends Error {
@@ -83,8 +84,8 @@ export function patchLabel(data, id, input) {
 }
 
 /* Saved views keep label ids in their filters: drop the removed one, and any filter left with none. */
-function pruneViewFilters(data, id) {
-  for (const view of data.savedViews || []) {
+function pruneViewFilters(data, id, views) {
+  for (const view of [...(data.savedViews || []), ...workspaceViewDrafts(data, views)]) {
     if (!view.filters) continue;
     view.filters = view.filters
       .map(f => (f.f === 'labels' && Array.isArray(f.v) ? { ...f, v: f.v.filter(v => !sameLabel(v, id)) } : f))
@@ -94,7 +95,7 @@ function pruneViewFilters(data, id) {
 
 /* The label goes from the list and from every task (archived ones too) in any spelling. Returns how many tasks
    had it. */
-export function removeLabel(data, id, now) {
+export function removeLabel(data, id, now, views = {}) {
   const { id: key } = find(data, id);
   data.labels = own(data).filter(l => l.id !== key);
   let n = 0;
@@ -104,7 +105,7 @@ export function removeLabel(data, id, now) {
     t.updated = now;
     n++;
   }
-  pruneViewFilters(data, key);
+  pruneViewFilters(data, key, views);
   return n;
 }
 

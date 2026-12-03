@@ -3,6 +3,7 @@ import { DAY, TODAY, diffD, esc, parse } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { PR, PRIOS, STATUSES, labelOptions, sameLabel } from '../core/constants.js';
 import { D, S, canSee, commentsOf, isOpen, isOver, mem, pColor, proj, visibleProjects } from '../core/store.js';
+import { workspaceViewDraft, workspaceViewKey } from '../core/workspace-views.js';
 import { prLinkOf } from '../core/pr-links.js';
 import { av, prIcon, stIcon } from '../ui/helpers.js';
 
@@ -70,6 +71,10 @@ export const FIELDS = {
   },
 };
 export function viewOf(key) {
+  if (key.startsWith('wv:') && !S.views[key]) {
+    const saved = D().savedViews.find(view => view.project === null && workspaceViewKey(view.id) === key);
+    if (saved) return workspaceViewDraft(saved);
+  }
   if (!S.views[key])
     S.views[key] = {
       filters: [],
@@ -82,6 +87,9 @@ export function viewOf(key) {
       showDone: true,
     };
   return S.views[key];
+}
+export function editView(key) {
+  return (S.views[key] ||= viewOf(key));
 }
 export function matchF(t, f) {
   if (!f.v || !f.v.length) return true;

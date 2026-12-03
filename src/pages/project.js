@@ -36,7 +36,7 @@ function projectTaskView(p, tab, views) {
     key = 'sv:' + sv.id;
     if (!S.views[key]) {
       viewOf(key);
-      S.views[key].filters = JSON.parse(JSON.stringify(sv.filters));
+      S.views[key].filters = structuredClone(sv.filters || []);
     }
     type = sv.type;
   }

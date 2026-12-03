@@ -281,7 +281,7 @@ export function createApp({
     if (!current) throw new ApiError(409, 'no workspace yet: open the app once so it can save its starting state');
     const state = structuredClone(current.state);
     if (actor) state.data.actor = actor;
-    const result = change(state.data, state.prefs, localIso(now()), now().getTime());
+    const result = change(state.data, state.prefs, localIso(now()), now().getTime(), state.views);
     delete state.data.actor;
     backfillClosedAt(state.data);
     pruneHistory(state.data, now().getTime());
@@ -561,7 +561,7 @@ export function createApp({
     }
     if (what === 'labels' && parts.length === 2) {
       allow('PATCH', 'DELETE');
-      if (method === 'DELETE') return json(res, 200, { removed: mutate((d, p, today, t) => deleteLabel(d, key, t)) });
+      if (method === 'DELETE') return json(res, 200, { removed: mutate((d, p, today, t, views) => deleteLabel(d, key, t, views)) });
       const body = await readJson(req, 'label');
       return json(res, 200, { label: mutate(d => changeLabel(d, key, body)) });
     }
@@ -575,7 +575,7 @@ export function createApp({
       allow('PATCH', 'DELETE');
       if (method === 'DELETE') {
         const replace = url.searchParams.get('replace') ?? undefined;
-        return json(res, 200, { moved: mutate((d, p, today, t) => deletePriority(d, key, replace, t)) });
+        return json(res, 200, { moved: mutate((d, p, today, t, views) => deletePriority(d, key, replace, t, views)) });
       }
       const body = await readJson(req, 'priority');
       return json(res, 200, { priority: mutate(d => patchPriority(d, key, body)) });

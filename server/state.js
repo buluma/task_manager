@@ -4,6 +4,10 @@ import { depCycle } from '../src/core/deps.js';
 import { documentUrl } from '../src/core/project-notes.js';
 import { RUNNER_STATES } from '../src/core/runner.js';
 import { repoName } from '../src/core/projects.js';
+import { TCOLS } from '../src/core/table-columns.js';
+import { isWorkspace } from '../src/core/workspaces.js';
+
+import { workspaceViewNameKey } from '../src/core/workspace-views.js';
 
 export const STATE_VERSION = 1;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -56,8 +60,28 @@ function filters(value, path) {
     strings(filter.v, `${path}.v`);
   }
 }
-function validateView(value, path) {
+function validateView(value, path, saved = false) {
   obj(value, path);
+  if (saved) {
+    if (value.project !== null) {
+      nonempty(value.project, `${path}.project`);
+      need(value.workspace === undefined, `${path}.workspace`, 'project views have no workspace scope');
+    } else {
+      need(value.workspace === 'all' || isWorkspace(value.workspace), `${path}.workspace`, 'unknown workspace scope');
+      nonempty(value.name, `${path}.name`);
+      need(['list', 'board', 'table'].includes(value.layout), `${path}.layout`, 'unknown layout');
+      strings(value.visibleColumns, `${path}.visibleColumns`);
+      const columns = new Set(value.visibleColumns);
+      need(
+        columns.size === value.visibleColumns.length && columns.has('title') && value.visibleColumns.every(id => TCOLS.some(([col]) => col === id)),
+        `${path}.visibleColumns`,
+        'expected distinct table columns including title',
+      );
+      need(['status', 'priority', 'assignee', 'project', 'due', 'none'].includes(value.group), `${path}.group`, 'unknown grouping');
+      obj(value.sort, `${path}.sort`);
+      array(value.filters, `${path}.filters`);
+    }
+  }
   if (value.filters !== undefined) filters(value.filters, `${path}.filters`);
   if (value.sort !== undefined) {
     obj(value.sort, `${path}.sort`);
@@ -216,7 +240,14 @@ export function normalizeState(input, { allowDependencyCycles = false, previousT
   validateCommentRecords(d.comments);
   for (const key of ['activity', 'notifs', 'events', 'savedViews']) records(d[key], `data.${key}`);
   for (const c of d.comments) need(tasks.has(c.task), 'comment.task', 'unknown task');
-  for (const saved of d.savedViews) validateView(saved, 'savedView');
+  const viewNames = new Set();
+  for (const saved of d.savedViews) {
+    validateView(saved, 'savedView', true);
+    if (saved.project !== null) continue;
+    const key = saved.workspace + ':' + workspaceViewNameKey(saved.name);
+    need(!viewNames.has(key), 'savedView.name', 'duplicate name in workspace scope');
+    viewNames.add(key);
+  }
   for (const e of d.events) {
     text(e.title, 'event.title');
     date(e.date, 'event.date');

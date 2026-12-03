@@ -4,7 +4,7 @@
 import { $ } from '../core/utils.js';
 import { PR, applyPriorities } from '../core/constants.js';
 import { ScaleError, addLevel, patchLevel, removeLevel } from '../core/priorities.js';
-import { D } from '../core/store.js';
+import { D, S } from '../core/store.js';
 import { mutate, toast } from '../ui/toast.js';
 import { render } from '../shell/render.js';
 import { A, BLUR, IN, confirmDlg, snapshot, undoToast } from './actions.js';
@@ -50,7 +50,7 @@ A.delPriority = el => {
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (edit(() => removeLevel(D(), id, 'none', Date.now()))) undoToast(`Deleted ${p.name}`, snap);
+      if (edit(() => removeLevel(D(), id, 'none', Date.now(), S.views))) undoToast(`Deleted ${p.name}`, snap);
     },
   });
 };

@@ -4,7 +4,7 @@ import { PR, ST } from '../core/constants.js';
 import { D, S, proj, save, task } from '../core/store.js';
 import { mutate, toast } from '../ui/toast.js';
 import { fxSet, render } from '../shell/render.js';
-import { viewOf } from '../shell/view-engine.js';
+import { editView, viewOf } from '../shell/view-engine.js';
 import { beforeOf, drawnOrders, dropOrders, forceManual, isManual } from '../core/reorder.js';
 import { drawerWidth } from '../core/drawer.js';
 import { DBL, applyPatch, updateTask } from './actions.js';
@@ -155,7 +155,7 @@ document.addEventListener('drop', e => {
         if (x && x.order !== o) x.order = o;
       }
       if (moved) applyPatch(t, { status: d.col });
-      if (v && !moved) switched = forceManual(v);
+      if (v && !moved && !manual) switched = forceManual(editView(here.dataset.key));
     });
     if (switched) toast('Sorted manually to keep your order', { kind: 'info', ms: 2200 });
     if (moved) toast(`Moved “${t.title}” to ${ST[d.col].name}`, { ms: 2200 });
@@ -184,7 +184,7 @@ document.addEventListener('drop', e => {
         if (x && x.order !== o) x.order = o;
       }
       applyPatch(t, patch);
-      if (v) switched = forceManual(v);
+      if (v && !isManual(v)) switched = forceManual(editView(key));
     });
     if (switched) toast('Sorted manually to keep your order', { kind: 'info', ms: 2200 });
   } else if (d.type === 'cal' && d.day) {
@@ -245,8 +245,7 @@ document.addEventListener('pointerdown', e => {
     e.preventDefault();
     e.stopPropagation();
     const c = rz.dataset.rsz,
-      key = rz.dataset.key,
-      v = viewOf(key);
+      key = rz.dataset.key;
     const col = $(`col[data-col="${c}"]`);
     const tbl = rz.closest('table');
     const w0 = col.getBoundingClientRect().width || parseFloat(col.style.width);
@@ -261,7 +260,7 @@ document.addEventListener('pointerdown', e => {
     const up = ev => {
       removeEventListener('pointermove', mv);
       removeEventListener('pointerup', up);
-      v.colW[c] = Math.max(64, Math.round(w0 + ev.clientX - x0));
+      editView(key).colW[c] = Math.max(64, Math.round(w0 + ev.clientX - x0));
       save();
       S.ui.justResized = true;
       setTimeout(() => {

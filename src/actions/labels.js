@@ -4,7 +4,7 @@
 import { $ } from '../core/utils.js';
 import { labelOf } from '../core/constants.js';
 import { LabelError, addLabel, adoptLabels, patchLabel, removeLabel } from '../core/labels.js';
-import { D } from '../core/store.js';
+import { D, S } from '../core/store.js';
 import { mutate, toast } from '../ui/toast.js';
 import { render } from '../shell/render.js';
 import { A, BLUR, IN, confirmDlg, snapshot, undoToast } from './actions.js';
@@ -50,7 +50,7 @@ A.delLabel = el => {
     danger: true,
     run: () => {
       const snap = snapshot();
-      if (edit(() => removeLabel(D(), id, Date.now()))) undoToast(`Deleted ${name}`, snap);
+      if (edit(() => removeLabel(D(), id, Date.now(), S.views))) undoToast(`Deleted ${name}`, snap);
     },
   });
 };
