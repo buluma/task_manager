@@ -3,7 +3,9 @@
    and puts their counts in data.closedTotals, per project, so progress, cycle, member and overview figures still
    count them and the workspace and private-project filters still apply. Moved tasks are all done or cancelled,
    and never archived. The counts follow cycleStats: a cycle counts the tasks planned in it (now or before being
-   carried), except cancelled ones. */
+   carried), excluding cancelled or archived tasks. */
+import { cycleBucket } from './cycles.js';
+
 const empty = () => ({ done: 0, cancelled: 0, members: {}, cycles: {} });
 
 export function summarizeClosed(tasks) {
@@ -13,12 +15,12 @@ export function summarizeClosed(tasks) {
     const p = (out[t.project] ??= empty());
     p[t.status]++;
     if (t.assignee) p.members[t.assignee] = (p.members[t.assignee] || 0) + 1;
-    if (t.status === 'cancelled') continue;
-    for (const id of new Set([t.cycle, ...(t.past || [])].filter(Boolean))) {
+    for (const id of new Set([t.cycle, ...(t.past || [])])) {
+      const bucket = cycleBucket(t, id);
+      if (!bucket) continue;
       const c = (p.cycles[id] ??= { total: 0, done: 0, carried: 0 });
       c.total++;
-      if (t.cycle === id) c.done++;
-      else c.carried++;
+      c[bucket]++;
     }
   }
   return out;

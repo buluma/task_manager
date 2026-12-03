@@ -35,16 +35,31 @@ export function rollCycles(tasks, current) {
   return moved;
 }
 
-const planned = (t, id) => t.cycle === id || (t.past || []).includes(id);
+export const plannedInCycle = (t, id) => t.cycle === id || (t.past || []).includes(id);
+
+export function cycleBucket(t, id) {
+  if (!id || t.archived || t.status === 'cancelled' || !plannedInCycle(t, id)) return null;
+  return t.cycle === id && t.status === 'done' ? 'done' : 'carried';
+}
+
+export function cycleBreakdown(tasks, id) {
+  const groups = { done: [], carried: [] };
+  for (const t of tasks) {
+    const bucket = cycleBucket(t, id);
+    if (bucket) groups[bucket].push(t);
+  }
+  return { ...groups, total: groups.done.length + groups.carried.length };
+}
+
+/* Planned work in cycle `id` that was carried in from an earlier cycle. Moved tasks are closed long ago, so the
+   current cycle never needs their counts. */
+export const carriedInto = (tasks, id) => tasks.filter(t => t.cycle === id && (t.past || []).length && cycleBucket(t, id)).length;
+
 /* `closed` (optional) is addClosed's sum for tasks moved out of the state (closed-totals.js), counted in too. */
 export function cycleStats(tasks, id, closed) {
-  const inCycle = tasks.filter(t => planned(t, id) && !t.archived && t.status !== 'cancelled');
+  const { total, done, carried } = cycleBreakdown(tasks, id);
   const extra = closed?.cycles[id] || { total: 0, done: 0, carried: 0 };
-  return {
-    total: inCycle.length + extra.total,
-    done: inCycle.filter(t => t.cycle === id && t.status === 'done').length + extra.done,
-    carried: inCycle.filter(t => t.cycle !== id).length + extra.carried,
-  };
+  return { total: total + extra.total, done: done.length + extra.done, carried: carried.length + extra.carried };
 }
 
 export function pastCycles(tasks, current, closed) {

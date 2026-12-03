@@ -180,3 +180,17 @@ test('searchStored finds moved tasks by project and text, newest closed first, w
   assert.equal(page.tasks.length, 1);
   assert.equal(page.tasks[0].desc, undefined, 'a list sends no descriptions');
 });
+
+test('searchStored returns all moved tasks with current or past membership in a cycle', async () => {
+  const { searchStored } = await import('./closed.js');
+  const cycle = '2026-10-05';
+  const later = '2026-10-19';
+  const matches = Array.from({ length: 205 }, (_, i) => task(`t${i + 10}`, i % 2 ? { cycle } : { cycle: later, past: [cycle, '2026-10-12'] }));
+  const store = { tasks: [...matches, task('t1', { cycle: later }), task('t2')], comments: [] };
+  const result = searchStored(store, workspace(), { cycle, project: 'GR', limit: 200 });
+  assert.equal(result.total, matches.length);
+  assert.deepEqual(
+    result.tasks.map(t => t.id),
+    matches.map(t => t.id),
+  );
+});

@@ -345,6 +345,9 @@ test('the state carries the counts of the moved tasks, kept right through moves,
 });
 
 test('the app reads moved tasks through the open /api/closed; the CLI lists them with the token', async () => {
+  const state = fixture();
+  Object.assign(state.data.tasks[0], { cycle: '2026-10-19', past: ['2026-10-05', '2026-10-12'] });
+  fs.writeFileSync(dataFile, JSON.stringify({ rev: 1, state }));
   await start({ closedDays: 30, token: 'secret' });
   app.moveClosedWork();
   const get = async (url, auth) => {
@@ -359,6 +362,12 @@ test('the app reads moved tasks through the open /api/closed; the CLI lists them
   );
   assert.equal(list.body.total, 1);
   assert.deepEqual((await get('/api/closed?q=nothing-matches')).body, { total: 0, tasks: [] });
+  for (const cycle of ['2026-10-05', '2026-10-12', '2026-10-19']) {
+    const found = await get(`/api/closed?cycle=${cycle}`);
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.body, list.body);
+  }
+  assert.deepEqual((await get('/api/closed?cycle=2026-10-26')).body, { total: 0, tasks: [] });
   const one = await get('/api/closed/gr-1');
   assert.equal(one.status, 200);
   assert.equal(one.body.task.key, 'GR-1');

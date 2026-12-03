@@ -412,7 +412,8 @@ export function createApp({
       allow('GET');
       const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
       const project = url.searchParams.get('project') || undefined;
-      return json(res, 200, searchStored(closed, needState().data, { project, q: url.searchParams.get('q') || undefined, limit }));
+      const cycle = url.searchParams.get('cycle') || undefined;
+      return json(res, 200, searchStored(closed, needState().data, { project, q: url.searchParams.get('q') || undefined, cycle, limit }));
     }
     if (what === 'closed' && parts.length === 2) {
       allow('GET');

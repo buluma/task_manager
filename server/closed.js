@@ -6,6 +6,7 @@
    crash but never in neither, and everything here treats a task found in both as a stale store copy. */
 import { ApiError } from './tasks.js';
 import { validateCommentRecords } from './state.js';
+import { plannedInCycle } from '../src/core/cycles.js';
 import { restoreRefs } from '../src/core/closed-work.js';
 
 const DAY = 864e5;
@@ -116,17 +117,22 @@ export function reconcileSave(data, store) {
 }
 
 /* Moved tasks for GET /api/closed: in a project (id or key) and matching `q` (title, key or description), newest
-   closed first, at most `limit`, with how many matched. A list leaves out descriptions; GET /api/closed/KEY has them. */
-export function searchStored(store, data, { project, q, limit = 50 } = {}) {
+   closed first, at most `limit` unless filtering by cycle, with how many matched. A list leaves out descriptions; GET /api/closed/KEY has them. */
+export function searchStored(store, data, { project, q, cycle, limit = 50 } = {}) {
   const p = project ? data.projects.find(x => x.id === project || sameKey(x.key, project)) : null;
   const text = (q || '').trim().toLowerCase();
   const has = s => (s || '').toLowerCase().includes(text);
   const found = store.tasks
-    .filter(t => (!project || t.project === p?.id) && (!text || has(t.title) || has(t.key) || has((t.desc || '').replace(/<[^>]+>/g, ''))))
+    .filter(
+      t =>
+        (!project || t.project === p?.id) &&
+        (!cycle || plannedInCycle(t, cycle)) &&
+        (!text || has(t.title) || has(t.key) || has((t.desc || '').replace(/<[^>]+>/g, ''))),
+    )
     .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
   return {
     total: found.length,
-    tasks: found.slice(0, limit).map(t => {
+    tasks: (cycle ? found : found.slice(0, limit)).map(t => {
       const row = { ...t };
       delete row.desc;
       return row;

@@ -8,6 +8,7 @@ import { av, lbl, prPill, stPill } from '../ui/helpers.js';
 import { focusKey, render } from '../shell/render.js';
 import { projectNoteModal } from '../views/project-notes.js';
 import { teamModal } from '../features/teams.js';
+import { cycleBreakdownModal } from '../pages/cycles.js';
 import { movedModal } from '../ui/moved.js';
 
 export function openModal(m) {
@@ -42,6 +43,8 @@ export function modalHtml(m) {
       );
     case 'project':
       return wrap('', projectModal(m, H));
+    case 'cycleBreakdown':
+      return wrap('', cycleBreakdownModal(m, H));
     case 'moved':
       return wrap('', movedModal(m, H));
     case 'share':
