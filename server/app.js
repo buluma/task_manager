@@ -5,7 +5,7 @@ import { normalizeState } from './state.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ApiError, actorOf, archiveTask, changeCtx, createTask, findTask, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
+import { ApiError, actorOf, archiveTask, changeCtx, createTask, findTask, isDate, listTasks, localIso, patchTask, purgeTask, rand } from './tasks.js';
 import { archiveProject, createProjectNote, createProject, findProject, listProjects, patchProject, purgeProject } from './projects.js';
 import { addDep, addSubtask, deleteSubtask, listDeps, patchSubtask, removeDep } from './relations.js';
 import { addComment, deleteComment, editComment, existingPrLink, linkPr, listComments, validatePrLink } from './comments.js';
@@ -413,6 +413,7 @@ export function createApp({
       const limit = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
       const project = url.searchParams.get('project') || undefined;
       const cycle = url.searchParams.get('cycle') || undefined;
+      if (cycle !== undefined && !isDate(cycle)) throw new ApiError(400, 'cycle must be YYYY-MM-DD');
       return json(res, 200, searchStored(closed, needState().data, { project, q: url.searchParams.get('q') || undefined, cycle, limit }));
     }
     if (what === 'closed' && parts.length === 2) {

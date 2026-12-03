@@ -9,6 +9,13 @@ export const workspaceViewDrafts = (data, views) =>
     .map(view => views[workspaceViewKey(view.id)])
     .filter(Boolean);
 
+/* Drops drafts (wv:<id> in the synced views) whose saved view is gone, e.g. deleted on another device. */
+export function pruneWorkspaceViewDrafts(data, views) {
+  const kept = new Set((data.savedViews || []).filter(view => view.project === null).map(view => workspaceViewKey(view.id)));
+  for (const key of Object.keys(views)) if (key.startsWith('wv:') && !kept.has(key)) delete views[key];
+  return views;
+}
+
 export const workspaceViewNameKey = name => name.trim().toLowerCase();
 
 export function workspaceViewNameTaken(data, scope, name, exceptId) {
