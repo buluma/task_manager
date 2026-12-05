@@ -81,8 +81,12 @@ async function getJson(fetch, url, token, report) {
 }
 const stateOfPull = pr => (pr.merged_at ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open');
 
-/* Returns `pulls(repo)`: the repo's 50 most recently updated PRs as { ref, url, title, body, branch, state }, or null
-   when GitHub would not say. One call per repo, for the PR finder (syncProjectPrs in app.js). */
+/* Authors whose PRs may link and move tasks. On a public repo anyone can open a PR naming a task key, so everyone else
+   (contributors, first-timers, strangers, or GitHub leaving the field out) is `outside`. */
+const INSIDE = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+/* Returns `pulls(repo)`: the repo's 50 most recently updated PRs as { ref, url, title, body, branch, state, outside },
+   or null when GitHub would not say. One call per repo, for the PR finder (syncProjectPrs in app.js). */
 export function createPullLister({ token, fetch = globalThis.fetch, report = () => {} } = {}) {
   return async function pulls(repo) {
     try {
@@ -95,6 +99,7 @@ export function createPullLister({ token, fetch = globalThis.fetch, report = () 
         body: pr.body || '',
         branch: pr.head?.ref || '',
         state: stateOfPull(pr),
+        outside: !INSIDE.has(pr.author_association),
       }));
     } catch {
       return null;

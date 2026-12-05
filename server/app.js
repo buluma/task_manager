@@ -765,7 +765,7 @@ export function createApp({
      the project (prKeysIn) with a "PR: <url>" comment. Against the state each PR was in at the last look, kept per
      repo in pr-seen.json beside the data file, a PR that opens moves its open tasks to Review and one closed unmerged
      is reported, each with an Inbox item (a merge is closeMergedReviews). The first look at a repo only links, so its
-     old PRs move nothing. Returns what it did, one line each; writes the state only when something changed. */
+     old PRs move nothing. PRs from outside the repo (`outside`, from github.js) are only recorded. Returns what it did, one line each; writes the state only when something changed. */
   async function syncProjectPrs() {
     if (!current) return [];
     const repos = new Map();
@@ -787,6 +787,8 @@ export function createApp({
       const work = [];
       for (const pr of list) {
         prStates.invalidateIfChanged?.(pr.ref, pr.state);
+        // A PR from outside the repo is recorded below but never links, moves or reports a task.
+        if (pr.outside) continue;
         const event = before ? prEvent(before[pr.ref], pr.state) : null;
         for (const project of projects) {
           for (const key of prKeysIn(pr, project.key)) {
