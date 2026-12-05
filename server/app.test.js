@@ -561,6 +561,63 @@ test('syncProjectPrs links PRs that name a task in the project repo, moves a tas
   }
 });
 
+test('syncProjectPrs records PRs from outside the repo but never links, moves or reports them', async () => {
+  let list = [];
+  const invalidated = [];
+  const prStates = Object.assign(async () => ({}), { invalidateIfChanged: (ref, state) => invalidated.push([ref, state]) });
+  const app = createApp({ dataFile, distDir: path.join(dir, 'dist'), prStates, pulls: async () => list, now: () => new Date(2026, 9, 22, 9) });
+  await new Promise(r => app.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${app.address().port}`;
+  const read = async () => (await (await fetch(`${at}/api/state`)).json()).state.data;
+  const rev = async () => (await (await fetch(`${at}/api/rev`)).json()).rev;
+  const pr = (n, state, title, body = '') => ({ ref: `o/r#${n}`, url: `https://github.com/o/r/pull/${n}`, title, body, branch: `b${n}`, state, outside: true });
+  try {
+    const task = (id, key, status) => ({ id, key, title: key, status, project: 'p1', labels: [], subtasks: [], order: 1, created: 1, updated: 1 });
+    const data = {
+      me: 'u1',
+      members: [{ id: 'u1', name: 'Me' }],
+      projects: [{ id: 'p1', key: 'AA', name: 'A', repo: 'o/r' }],
+      tasks: [task('t1', 'AA-1', 'review'), task('t2', 'AA-2', 'todo')],
+      // AA-1's PR was linked by hand; an outside PR closing must not report on it.
+      comments: [{ id: 'c1', task: 't1', at: 1, text: 'PR: https://github.com/o/r/pull/1' }],
+      activity: [],
+      notifs: [],
+    };
+    await fetch(`${at}/api/state`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ baseRev: 0, state: { data, prefs: {} } }),
+    });
+
+    list = [pr(1, 'open', 'fix AA-1'), pr(2, 'merged', 'old', 'Fixes AA-2')];
+    assert.deepEqual(await app.syncProjectPrs(), []);
+    const before = await rev();
+    list = [pr(1, 'closed', 'fix AA-1'), pr(3, 'open', 'AA-2 take over'), pr(4, 'merged', 'x', 'Closes AA-2')];
+    assert.deepEqual(await app.syncProjectPrs(), []);
+    assert.equal(await rev(), before, 'no write');
+
+    const d = await read();
+    assert.deepEqual(
+      d.tasks.map(t => t.status),
+      ['review', 'todo'],
+    );
+    assert.deepEqual(
+      d.comments.map(c => c.id),
+      ['c1'],
+    );
+    assert.equal(d.notifs.length, 0);
+    assert.equal(d.members.length, 1, 'no GitHub agent registered');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(path.dirname(dataFile), 'pr-seen.json'), 'utf8')).repos['o/r'], {
+      'o/r#1': 'closed',
+      'o/r#3': 'open',
+      'o/r#4': 'merged',
+    });
+    assert.deepEqual(invalidated.at(-3), ['o/r#1', 'closed'], 'a linked outside PR still refreshes its icon');
+  } finally {
+    await new Promise(r => app.close(r));
+  }
+});
+
 test('a closed PR that reopens and merges moves its task to Done on the merge tick', async () => {
   const prUrl = 'https://github.com/o/r/pull/1';
   const ref = 'o/r#1';
@@ -576,7 +633,7 @@ test('a closed PR that reopens and merges moves its task to Done on the merge ti
   const githubFetch = async url => {
     const single = url.endsWith('/pulls/1');
     if (single) singleCalls++;
-    const pull = { number: 1, html_url: prUrl, title: 'AA-1 Task', ...pr };
+    const pull = { number: 1, html_url: prUrl, title: 'AA-1 Task', author_association: 'OWNER', ...pr };
     return { ok: true, status: 200, json: async () => (single ? pull : [pull]) };
   };
   const prStates = createPrStates({ fetch: githubFetch, now: () => clock });

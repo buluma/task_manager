@@ -159,16 +159,17 @@ test("createPullLister lists a repo's recently updated PRs with their state, and
       state,
       draft: false,
       merged_at: null,
+      author_association: 'OWNER',
       ...extra,
     });
     return { ok: true, json: async () => [p(1, 'open'), p(2, 'open', { draft: true }), p(3, 'closed', { merged_at: 'x' }), p(4, 'closed')] };
   };
   const pulls = createPullLister({ fetch, token: 'tok' });
   assert.deepEqual(await pulls('o/r'), [
-    { ref: 'o/r#1', url: 'https://github.com/o/r/pull/1', title: 't1', body: '', branch: 'b1', state: 'open' },
-    { ref: 'o/r#2', url: 'https://github.com/o/r/pull/2', title: 't2', body: '', branch: 'b2', state: 'draft' },
-    { ref: 'o/r#3', url: 'https://github.com/o/r/pull/3', title: 't3', body: '', branch: 'b3', state: 'merged' },
-    { ref: 'o/r#4', url: 'https://github.com/o/r/pull/4', title: 't4', body: '', branch: 'b4', state: 'closed' },
+    { ref: 'o/r#1', url: 'https://github.com/o/r/pull/1', title: 't1', body: '', branch: 'b1', state: 'open', outside: false },
+    { ref: 'o/r#2', url: 'https://github.com/o/r/pull/2', title: 't2', body: '', branch: 'b2', state: 'draft', outside: false },
+    { ref: 'o/r#3', url: 'https://github.com/o/r/pull/3', title: 't3', body: '', branch: 'b3', state: 'merged', outside: false },
+    { ref: 'o/r#4', url: 'https://github.com/o/r/pull/4', title: 't4', body: '', branch: 'b4', state: 'closed', outside: false },
   ]);
   assert.equal(calls[0].url, 'https://api.github.com/repos/o/r/pulls?state=all&sort=updated&direction=desc&per_page=50');
   assert.equal(calls[0].headers.authorization, 'Bearer tok');
@@ -180,6 +181,19 @@ test("createPullLister lists a repo's recently updated PRs with their state, and
       },
     })('o/r'),
     null,
+  );
+});
+
+test("createPullLister marks PRs by anyone but the repo's owner, members and collaborators as outside", async () => {
+  const associations = ['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'NONE', undefined];
+  const fetch = async () => ({
+    ok: true,
+    json: async () => associations.map((author_association, i) => ({ number: i + 1, state: 'open', head: {}, author_association })),
+  });
+  const listed = await createPullLister({ fetch })('o/r');
+  assert.deepEqual(
+    listed.map(pr => pr.outside),
+    [false, false, false, true, true, true, true, true, true],
   );
 });
 
