@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { startInferenceRelay } from './inference.js';
 import { collectReviewEvidence } from './review-evidence.js';
 import { waitForRelease } from './worker-fixture.js';
 import {
+  CacheFillFailed,
   cleanupWorktree,
   codexPrompt,
   createWorktree,
@@ -19,6 +22,7 @@ import {
   PostInstallFailed,
   readReport,
   runCodex,
+  runImplementation,
   sandbox,
   scopedSandbox,
   withToolchain,
@@ -277,6 +281,105 @@ test(
     await assert.rejects(
       withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed')),
       error => error instanceof DependencyInstallFailed && error.message.includes(`--cache-dir=${cache}`),
+    );
+  },
+);
+
+/* A project whose lockfile pins one package from a registry on 127.0.0.1, and an empty runner cache: the state a merged
+   dependency bump leaves behind. The lockfile is written on the host through a throwaway cache, as a merge would bring it. */
+async function registryProject(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'gr8r-toolchain-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const which = async name => (await exec('sh', ['-c', `command -v ${name}`])).stdout.trim();
+  const bun = await which('bun');
+  const dep = join(dir, 'dep');
+  await mkdir(dep);
+  await writeFile(join(dep, 'package.json'), JSON.stringify({ name: 'fixture-dep', version: '1.0.0', main: 'index.js' }));
+  await writeFile(join(dep, 'index.js'), "module.exports = 'from the registry';\n");
+  await exec(bun, ['pm', 'pack', '--destination', dir], { cwd: dep });
+  const tarball = await readFile(join(dir, 'fixture-dep-1.0.0.tgz'));
+  const registry = createServer((req, res) => {
+    const base = `http://127.0.0.1:${registry.address().port}`;
+    if (req.url === '/fixture-dep') {
+      res.setHeader('content-type', 'application/json');
+      const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+      const dist = { tarball: `${base}/fixture-dep/-/fixture-dep-1.0.0.tgz`, integrity, shasum: createHash('sha1').update(tarball).digest('hex') };
+      return res.end(
+        JSON.stringify({ name: 'fixture-dep', 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': { name: 'fixture-dep', version: '1.0.0', dist } } }),
+      );
+    }
+    if (req.url === '/fixture-dep/-/fixture-dep-1.0.0.tgz') return res.end(tarball);
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise(r => registry.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise(r => registry.close(r)));
+  const project = join(dir, 'project');
+  await mkdir(project);
+  await writeFile(join(project, 'package.json'), JSON.stringify({ name: 'fixture', dependencies: { 'fixture-dep': '1.0.0' } }));
+  await writeFile(join(project, 'bunfig.toml'), `[install]\nregistry = "http://127.0.0.1:${registry.address().port}/"\n`);
+  await exec(bun, ['install', `--cache-dir=${join(dir, 'host-cache')}`], { cwd: project });
+  await rm(join(project, 'node_modules'), { recursive: true });
+  const cache = join(dir, 'cache');
+  await mkdir(cache);
+  return { dir, project, cache, registry, toolchain: { node: await which('node'), bun, cache } };
+}
+
+test(
+  'a base checkout whose lockfile is ahead of the cache fills it once from the registry, then installs offline',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const { project, cache, toolchain } = await registryProject(t);
+    const output = await withToolchain(
+      project,
+      toolchain,
+      async mounts =>
+        (await exec('bwrap', [...sandbox(project, { ...mounts, readOnly: true }), '/usr/bin/sh', '-c', 'node -p "require(\'fixture-dep\')"'])).stdout,
+      { fillCache: true },
+    );
+    assert.equal(output, 'from the registry\n');
+    assert.match((await exec('find', [cache, '-name', 'package.json'])).stdout, /fixture-dep/);
+    // Without the option, as for a candidate's review, an empty cache still stops the install.
+    await rm(cache, { recursive: true });
+    await mkdir(cache);
+    await rm(join(project, 'node_modules'), { recursive: true });
+    await assert.rejects(
+      withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed')),
+      error => error instanceof DependencyInstallFailed && !(error instanceof CacheFillFailed),
+    );
+  },
+);
+
+test(
+  'a cache fill that fails is a dependency problem that says the fill failed',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const { project, cache, registry, toolchain } = await registryProject(t);
+    await new Promise(r => registry.close(r));
+    await assert.rejects(
+      withToolchain(project, toolchain, () => assert.fail('used dependencies that were never installed'), { fillCache: true }),
+      error => error instanceof CacheFillFailed && error instanceof DependencyInstallFailed && error.message.includes(`--cache-dir=${cache}`),
+    );
+  },
+);
+
+test(
+  'an implementation fills the cache for the base commit but never for an imported candidate',
+  { skip: process.env.GR8R_TEST_SANDBOX !== '1' && 'requires a Linux systemd user scope, Bubblewrap, Node and Bun' },
+  async t => {
+    const { project, registry, toolchain } = await registryProject(t);
+    // With the registry gone, a fill can only fail: CacheFillFailed shows one was tried, a plain DependencyInstallFailed that none was.
+    await new Promise(r => registry.close(r));
+    const { dir, source, config } = await fixture(t);
+    for (const file of ['package.json', 'bunfig.toml', 'bun.lock']) await writeFile(join(source, file), await readFile(join(project, file)));
+    await git(source, 'add', '.');
+    await git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'add a dependency');
+    const run = options =>
+      runImplementation({ dir, config: { ...config, toolchain }, apiKey: 'test', model: 'test-model', codexBin: '/nonexistent', brief: 'x', ...options });
+    await assert.rejects(run({ runId: 'base' }), error => error instanceof CacheFillFailed);
+    await assert.rejects(
+      run({ runId: 'candidate', importedCommit: await git(source, 'rev-parse', 'HEAD') }),
+      error => error instanceof DependencyInstallFailed && !(error instanceof CacheFillFailed),
     );
   },
 );

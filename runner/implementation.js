@@ -142,7 +142,8 @@ export async function readReport(worktree) {
   return { summary: report.summary, commands: report.commands.map(({ command, result }) => ({ command, result })), openQuestions: report.openQuestions };
 }
 
-export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, installOutput, nodeModules, readOnly = false } = {}) {
+// `fill` is the cache filler's sandbox: it alone shares the host network, resolves names and can write the cache.
+export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, installOutput, nodeModules, fill, readOnly = false } = {}) {
   return [
     '--unshare-all',
     '--unshare-user',
@@ -212,6 +213,7 @@ export function sandbox(worktree, { codexBin, codeModeHost, relay, toolchain, in
     // Vite writes its bundled config to node_modules/.vite-temp and fails on a read-only mount, so that directory alone is a throwaway tmpfs.
     ...(nodeModules ? ['--ro-bind', nodeModules, '/workspace/node_modules', '--tmpfs', '/workspace/node_modules/.vite-temp'] : []),
     ...(installOutput ? ['--ro-bind', toolchain.cache, '/runner/cache', '--bind', installOutput, '/runner/dependencies'] : []),
+    ...(fill ? ['--share-net', '--bind', fill.cache, '/runner/cache', ...fill.etc.flatMap(path => ['--ro-bind', path, path])] : []),
     '--chdir',
     '/workspace',
     ...(codexBin ? ['--ro-bind', codexBin, '/runner/codex'] : []),
@@ -227,6 +229,14 @@ export class DependencyInstallFailed extends Error {
     super(
       `Offline Bun install failed. Fill the runner cache from a trusted revision with \`bun install --frozen-lockfile --ignore-scripts --cache-dir=${cache}\`, then return the task to Todo.`,
     );
+  }
+}
+
+// The base commit's lockfile was ahead of the cache, and filling the cache from that commit failed too.
+export class CacheFillFailed extends DependencyInstallFailed {
+  constructor(cache) {
+    super(cache);
+    this.message = `Offline Bun install failed, and filling the runner cache from the base commit failed too. Run \`bun install --frozen-lockfile --ignore-scripts --cache-dir=${cache}\` in a clean checkout of that commit to see why, then return the task to Todo.`;
   }
 }
 
@@ -255,7 +265,39 @@ export const scopedSandbox = (args, { deadline = DEADLINE } = {}) => [
   ...args,
 ];
 
-export async function withToolchain(worktree, toolchain, use) {
+// Both installs work on a copy of the checkout, so neither writes to it.
+const COPY_PROJECT = [
+  'set -eu',
+  'mkdir /tmp/project',
+  'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
+  'tar -xf /tmp/source.tar -C /tmp/project',
+  'cd /tmp/project',
+];
+// Host files the filler needs to resolve and verify the registry. All are public.
+const FILL_HOST_FILES = ['/etc/resolv.conf', '/etc/ssl/certs'];
+
+// Fills the cache from the checkout's lockfile, with network and without install scripts. Only called for a base commit,
+// which is already merged; a candidate's dependencies never reach the cache this way.
+async function fillCache(worktree, paths) {
+  const etc = [];
+  for (const path of FILL_HOST_FILES) if (await stat(path).catch(() => null)) etc.push(path);
+  const script = [...COPY_PROJECT, 'bun install --frozen-lockfile --ignore-scripts --cache-dir=/runner/cache'].join('\n');
+  try {
+    await exec(
+      'systemd-run',
+      scopedSandbox([...sandbox(worktree, { readOnly: true, toolchain: paths, fill: { cache: paths.cache, etc } }), '/usr/bin/sh', '-c', script], {
+        deadline: '10m',
+      }),
+      { maxBuffer: 1024 * 1024 },
+    );
+  } catch {
+    throw new CacheFillFailed(paths.cache);
+  }
+}
+
+// `fillCache` is for a checkout of the base commit, before Codex has run: a merged dependency bump leaves its lockfile
+// ahead of the cache, so a failed offline install fills the cache from it once and tries again.
+export async function withToolchain(worktree, toolchain, use, { fillCache: fill = false } = {}) {
   if (!toolchain) return use({});
   const paths = {
     node: await realpath(toolchain.node),
@@ -269,11 +311,7 @@ export async function withToolchain(worktree, toolchain, use) {
     // The mountpoint must exist before the read-only checkout is mounted. Refuse tracked or symlinked node_modules.
     await mkdir(join(worktree, 'node_modules'));
     const install = [
-      'set -eu',
-      'mkdir /tmp/project',
-      'tar --exclude=./.git --exclude=./node_modules -cf /tmp/source.tar -C /workspace .',
-      'tar -xf /tmp/source.tar -C /tmp/project',
-      'cd /tmp/project',
+      ...COPY_PROJECT,
       // With patchedDependencies, Bun first checks it can rename a temp file into the cache directory and stops with EROFS on the
       // read-only mount, even when the patched package is cached. A throwaway directory of links into the read-only cache passes that
       // check while the cached packages themselves stay read-only.
@@ -285,8 +323,8 @@ export async function withToolchain(worktree, toolchain, use) {
       `if [ -n "$1" ]; then /usr/bin/sh -c "$1" || exit ${POST_INSTALL_FAILED}; fi`,
       'if [ -d node_modules ]; then cp -a node_modules/. /runner/dependencies/; fi',
     ].join('\n');
-    try {
-      await exec(
+    const installOffline = () =>
+      exec(
         'systemd-run',
         scopedSandbox([
           ...sandbox(worktree, { readOnly: true, toolchain: paths, installOutput: dir }),
@@ -298,7 +336,17 @@ export async function withToolchain(worktree, toolchain, use) {
         ]),
         { maxBuffer: 1024 * 1024 },
       );
+    try {
+      try {
+        await installOffline();
+      } catch (error) {
+        // The install stops before copying anything out, so the retry starts from an empty output directory.
+        if (!fill || error.code !== INSTALL_FAILED) throw error;
+        await fillCache(worktree, paths);
+        await installOffline();
+      }
     } catch (error) {
+      if (error instanceof CacheFillFailed) throw error;
       if (error.code === POST_INSTALL_FAILED) throw new PostInstallFailed(toolchain.postInstall);
       throw new DependencyInstallFailed(toolchain.cache);
     }
@@ -576,8 +624,12 @@ export async function runImplementation({ dir, config, runId, apiKey, model, req
   const relay = await startInferenceRelay({ apiKey, model, requestLimit });
   try {
     const checkout = await createWorktree(dir, config, runId, { pinnedBase, importedCommit });
-    return await withToolchain(checkout.worktree, config.toolchain, mounts =>
-      runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, inference: relay, checkpoint }),
+    // A revision starts from Codex's imported commit, whose dependencies are not trusted, so only a base checkout may fill the cache.
+    return await withToolchain(
+      checkout.worktree,
+      config.toolchain,
+      mounts => runCodex({ ...checkout, ...mounts, brief, codexBin, relay: { socket: relay.socket, model }, inference: relay, checkpoint }),
+      { fillCache: !importedCommit },
     );
   } catch (error) {
     throw relayFailure(relay, runLogPath(worktreePath(dir, runId))) ?? error;
