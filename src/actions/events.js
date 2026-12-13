@@ -16,27 +16,33 @@ document.addEventListener(
     }
     const el = e.target.closest('[data-a]');
     const inPop = e.target.closest('[data-pop-root]');
+    const drawer = S.ui.drawer;
+    const outsideDrawer = drawer && !S.ui.drawerFull && !S.ui.modals.length && !S.ui.palette && !inPop && !e.target.closest('.drawer');
+    let dismissed = false;
     if (S.ui.pop && !inPop) {
       const trig = el && (el.dataset.a === 'pop' || el.dataset.a === 'ctxBtn' || el.dataset.a === 'addFilter');
       if (!trig) {
         S.ui.pop = null;
-        if (!el) {
-          render();
-          return;
-        }
+        dismissed = true;
       }
     }
     if (S.ui.mention && !e.target.closest('.cbox') && !(el && el.dataset.a === 'pickMention')) {
       S.ui.mention = null;
-      if (!el) render();
+      dismissed = true;
     }
-    if (!el) return;
+    if (!el) {
+      if (outsideDrawer) A.closeDrawer();
+      else if (dismissed) render();
+      return;
+    }
     if (el.tagName === 'BUTTON' || (el.tagName === 'INPUT' && el.type === 'checkbox' && el.dataset.a)) e.preventDefault();
     const fn = A[el.dataset.a];
     if (fn) {
       e.stopPropagation();
       fn(el, e);
     }
+    // Let the action use its live element before closing the drawer re-renders the page.
+    if (outsideDrawer && el.dataset.a !== 'openTask' && S.ui.drawer === drawer) A.closeDrawer();
   },
   false,
 );
