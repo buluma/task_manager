@@ -4,9 +4,9 @@ import { listeners, S } from './app-harness.js';
 import { El } from './fake-dom.js';
 import { seed } from '../src/data/seed.js';
 
-const event = (target, detail = 1) => ({ target, detail, preventDefault() {}, stopPropagation() {} });
+const event = (target, { detail = 1, x = 0 } = {}) => ({ target, detail, button: 0, clientX: x, clientY: 0, preventDefault() {}, stopPropagation() {} });
 const press = target => listeners.pointerdown.forEach(handler => handler(event(target)));
-const release = (target, detail) => listeners.click.forEach(handler => handler(event(target, detail)));
+const release = (target, opts) => listeners.click.forEach(handler => handler(event(target, opts)));
 /* A pointer click: the press and the click on the same element, unless `at` says where the click lands instead. */
 function click(target, at = target) {
   press(target);
@@ -17,15 +17,19 @@ const settle = () => new Promise(resolve => setTimeout(resolve));
 
 function openDrawer() {
   S.data = seed();
+  Object.assign(S.ui, { pop: null, mention: null, modals: [], palette: null, cmtEdit: null, subOpen: null, composer: null, editCell: null });
   S.ui.drawer = S.data.tasks[0].id;
   return S.data.tasks;
 }
 
-test('an outside click dismisses the task drawer and any open picker together', async () => {
-  openDrawer();
+test('an outside click closes an open picker first, and the next one closes the drawer', async () => {
+  const [{ id }] = openDrawer();
   S.ui.pop = { type: 'status' };
   click(new El());
   assert.equal(S.ui.pop, null);
+  await settle();
+  assert.equal(S.ui.drawer, id);
+  click(new El());
   await settle();
   assert.equal(S.ui.drawer, null);
 });
@@ -117,12 +121,38 @@ test('an outside click leaves the drawer open while a comment edit or subtask is
   S.ui.subOpen = null;
 });
 
-test('navigating keeps the drawer, as go() does on desktop, and keyboard clicks never dismiss it', async () => {
-  const [{ id }] = openDrawer();
+test('navigating keeps the drawer, as go() does on desktop, whichever control navigates', async () => {
+  const [{ id, project }] = openDrawer();
   click(new El('', { a: 'go', r: 'my' }));
+  click(new El('', { a: 'openProject', id: project }));
+  await settle();
+  assert.equal(S.ui.route, 'project');
+  assert.equal(S.ui.drawer, id);
+});
+
+test('keyboard clicks never dismiss the drawer, even after a press that made no click', async () => {
+  const [{ id }] = openDrawer();
+  release(new El(), { detail: 0 });
+  // A right-click, a native card drag or a touch scroll presses without a click.
+  press(new El());
+  release(new El(), { detail: 0 });
   await settle();
   assert.equal(S.ui.drawer, id);
-  release(new El(), 0);
+});
+
+test('a drag outside the drawer, such as a column resize, is not a click that dismisses it', async () => {
+  const [{ id }] = openDrawer();
+  const header = new El();
+  press(header);
+  release(header, { x: 40 });
+  await settle();
+  assert.equal(S.ui.drawer, id);
+});
+
+test('a control that opens a modal leaves the drawer behind it', async () => {
+  const [{ id }] = openDrawer();
+  click(new El('', { a: 'newTask' }));
+  assert.equal(S.ui.modals.length, 1);
   await settle();
   assert.equal(S.ui.drawer, id);
 });
