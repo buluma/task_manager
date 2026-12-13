@@ -6,9 +6,16 @@ import { S } from '../core/store.js';
 import { render } from '../shell/render.js';
 import { A, BLUR, DBL, IN } from './actions.js';
 
+/* Where the last press started decides whether its click dismisses the task drawer. The click's own target can't:
+   a drag that leaves the drawer (selecting text, resizing) or a blur that re-renders the drawer under the pointer sends
+   the click to an ancestor outside it, and a label's follow-up click on its control has no press at all. */
+let pressedOutside = false;
+document.addEventListener('pointerdown', e => (pressedOutside = !e.target.closest?.('.drawer, [data-pop-root], .toast')), true);
 document.addEventListener(
   'click',
   e => {
+    const pressed = pressedOutside;
+    pressedOutside = false;
     if (S.ui.suppressClick) {
       e.preventDefault();
       e.stopPropagation();
@@ -17,7 +24,11 @@ document.addEventListener(
     const el = e.target.closest('[data-a]');
     const inPop = e.target.closest('[data-pop-root]');
     const drawer = S.ui.drawer;
-    const outsideDrawer = drawer && !S.ui.drawerFull && !S.ui.modals.length && !S.ui.palette && !inPop && !e.target.closest('.drawer');
+    // A comment edit or an open subtask is dismissed first, as Escape does, so a stray click never discards an edit.
+    const outsideDrawer =
+      pressed && drawer && !S.ui.drawerFull && !S.ui.modals.length && !S.ui.palette && !S.ui.cmtEdit && !S.ui.subOpen && !inPop && !e.target.closest('.drawer');
+    // Close after the browser's follow-up click on a label's control has run, and leave a task that was opened meanwhile.
+    const closeLater = () => setTimeout(() => S.ui.drawer === drawer && A.closeDrawer());
     let dismissed = false;
     if (S.ui.pop && !inPop) {
       const trig = el && (el.dataset.a === 'pop' || el.dataset.a === 'ctxBtn' || el.dataset.a === 'addFilter');
@@ -31,8 +42,8 @@ document.addEventListener(
       dismissed = true;
     }
     if (!el) {
-      if (outsideDrawer) A.closeDrawer();
-      else if (dismissed) render();
+      if (dismissed) render();
+      if (outsideDrawer) closeLater();
       return;
     }
     if (el.tagName === 'BUTTON' || (el.tagName === 'INPUT' && el.type === 'checkbox' && el.dataset.a)) e.preventDefault();
@@ -41,8 +52,8 @@ document.addEventListener(
       e.stopPropagation();
       fn(el, e);
     }
-    // Let the action use its live element before closing the drawer re-renders the page.
-    if (outsideDrawer && el.dataset.a !== 'openTask' && S.ui.drawer === drawer) A.closeDrawer();
+    // Opening a task switches the drawer, and navigating keeps it on desktop as go() does.
+    if (outsideDrawer && el.dataset.a !== 'openTask' && el.dataset.a !== 'go') closeLater();
   },
   false,
 );
